@@ -1,0 +1,144 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui/UiKit"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/ui/Ui",
+}
+
+// Values
+pub fn[Props, Msg, R] kit_accordion(@Ui.ViewCtx[Props], view~ : (AccordionParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_accordion_item(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, disabled? : Bool, view~ : (CollapsibleParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_button(@Ui.ViewCtx[Props], on_press? : Msg, disabled? : Bool, focusable_when_disabled? : Bool, button_type? : String, element? : @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub fn[Props, Msg, R] kit_checkbox(@Ui.ViewCtx[Props], checked~ : Bool, on_toggle~ : (Bool) -> Msg, disabled? : Bool, view~ : (CheckboxParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_collapsible(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, disabled? : Bool, view~ : (CollapsibleParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_dialog(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, modal? : Bool, view~ : (DialogParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_input(@Ui.ViewCtx[Props], value~ : String, on_update? : (String) -> Msg, disabled? : Bool, element? : @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub fn[Props, Msg, R] kit_popover(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, view~ : (PopoverParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_progress(@Ui.ViewCtx[Props], value~ : Double?, min? : Double, max? : Double, view~ : (ProgressParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_radio_group(@Ui.ViewCtx[Props], value~ : String?, on_change~ : (String) -> Msg, view~ : (RadioGroupParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_select(@Ui.ViewCtx[Props], open~ : Bool, value~ : String?, on_open_change~ : (Bool) -> Msg, on_select~ : (String) -> Msg, view~ : (SelectParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_slider(@Ui.ViewCtx[Props], value~ : Double, on_change~ : (Double) -> Msg, min? : Double, max? : Double, step? : Double, view~ : (SliderParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_switch(@Ui.ViewCtx[Props], checked~ : Bool, on_toggle~ : (Bool) -> Msg, disabled? : Bool, view~ : (SwitchParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_tabs(@Ui.ViewCtx[Props], value~ : String?, tabs~ : ArrayView[(String, Bool)], on_select~ : (String) -> Msg, view~ : (TabsParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_tooltip(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, view~ : (TooltipParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn virtual_list_window(count~ : Int32, item_height~ : Double, scroll_top~ : Double, viewport_height~ : Double, overscan? : Int32) -> VirtualWindow
+
+// Errors
+
+// Types and methods
+pub struct AccordionParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] AccordionParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct CheckboxParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] CheckboxParts::indicator(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] CheckboxParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct CollapsibleParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] CollapsibleParts::panel(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] CollapsibleParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] CollapsibleParts::trigger(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct DialogParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] DialogParts::backdrop(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] DialogParts::close(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] DialogParts::description(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] DialogParts::popup(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] DialogParts::portal(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
+pub fn[Msg, R] DialogParts::title(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] DialogParts::trigger(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct PopoverParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] PopoverParts::popup(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
+pub fn[Msg, R] PopoverParts::trigger(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct ProgressParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] ProgressParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct RadioGroupParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] RadioGroupParts::item(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String, disabled? : Bool) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] RadioGroupParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct SelectParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] SelectParts::listbox(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
+pub fn[Msg, R] SelectParts::option(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] SelectParts::trigger(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct SliderParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] SliderParts::thumb(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct SwitchParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] SwitchParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] SwitchParts::thumb(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct TabsParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] TabsParts::list(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] TabsParts::panel(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] TabsParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] TabsParts::tab(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct TooltipParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] TooltipParts::popup(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
+pub fn[Msg, R] TooltipParts::trigger(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+#derive(Eq, @debug.Debug)
+pub struct TypeaheadState {
+  typed : String
+  typed_from : Int32
+  matched : Int32
+}
+pub fn TypeaheadState::advance(Self, String, ArrayView[String], current_index? : Int32) -> Self
+pub fn TypeaheadState::initial() -> Self
+pub fn TypeaheadState::is_typing(Self) -> Bool
+pub fn TypeaheadState::reset(Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VirtualWindow {
+  start : Int32
+  end : Int32
+  offset_top : Double
+  total_height : Double
+}
+
+// Type aliases
+
+// Traits

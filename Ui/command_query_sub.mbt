@@ -1,0 +1,947 @@
+/// - **Overlay**: raii-async — Typed Commands (`CmdDef`/`CmdService`/`CmdMode`), declarative SWR Queries (`QueryKey`/`BoundQuery`/`QuerySlot`/`CompQuery`), and keyed Subscriptions (`SubItem`).
+
+///|
+/// Concurrency policy for Commands sharing the same group key.
+#derive(Eq, Debug)
+pub(all) enum CmdMode {
+  Concurrent
+  Switch
+  Queue
+}
+
+///|
+pub impl Show for CmdMode with fn output(self, logger) {
+  let label = match self {
+    Concurrent => "concurrent"
+    Switch => "switch"
+    Queue => "queue"
+  }
+  logger.write_string(label)
+}
+
+///|
+/// Target of a query cache invalidation triggered when a `CmdService` succeeds.
+#derive(Eq, Debug)
+pub(all) enum QueryTarget {
+  AllEntries(Int32)
+  SingleEntry(Int32, String)
+}
+
+///|
+/// Optimistic cache patch applied before a `CmdService` runs and rolled back on failure.
+pub struct QueryPatch {
+  priv query_id : Int32
+  priv entry_key : String
+  priv apply_fn : (Dyn?) -> Dyn
+}
+
+///|
+/// Construct a `QueryPatch` targeting `(query_id, entry_key)`.
+pub fn QueryPatch::new(
+  query_id : Int32,
+  entry_key : String,
+  apply_fn : (Dyn?) -> Dyn,
+) -> QueryPatch {
+  { query_id, entry_key, apply_fn, }
+}
+
+///|
+/// Read the query id targeted by this optimistic patch.
+pub fn QueryPatch::query_id(self : QueryPatch) -> Int32 {
+  self.query_id
+}
+
+///|
+/// Read the serialized entry key targeted by this optimistic patch.
+pub fn QueryPatch::entry_key(self : QueryPatch) -> String {
+  self.entry_key
+}
+
+///|
+/// Apply the optimistic transformation to the previous cached value.
+pub fn QueryPatch::apply(self : QueryPatch, prev : Dyn?) -> Dyn {
+  (self.apply_fn)(prev)
+}
+
+///|
+/// Internal command payload executed by the runtime (or inspected by `StoryCursor`).
+pub enum CmdPayload[Msg] {
+  InlineSync(
+    name~ : String,
+    group_key~ : String,
+    mode~ : CmdMode,
+    run~ : () -> Msg,
+  )
+  InlineAsync(
+    name~ : String,
+    group_key~ : String,
+    mode~ : CmdMode,
+    run~ : async () -> Msg,
+  )
+  ServiceCall(
+    service_id~ : Int32,
+    name~ : String,
+    group_key~ : String,
+    mode~ : CmdMode,
+    args_dyn~ : Dyn,
+    on_success~ : (Dyn) -> Msg?,
+    on_failure~ : (Dyn) -> Msg?,
+    invalidates~ : Array[QueryTarget],
+    optimistic~ : Array[QueryPatch],
+  )
+  HostEffect(
+    kind~ : String,
+    target~ : String,
+    arg~ : String,
+    on_done~ : (String) -> Msg?,
+  )
+}
+
+///|
+/// An issued Command instance ready to be scheduled by `UpdateCtx::run` / `UpdateStep::run_one`.
+pub struct IssuedCmd[Msg, R] {
+  priv payload : CmdPayload[Msg]
+  priv phantom : R?
+}
+
+///|
+/// Construct a host-level effect command (used by `UiHtml` focus/blur/measure and `Ui` router commands).
+pub fn[Msg, R] IssuedCmd::host_effect(
+  kind~ : String,
+  target~ : String = "",
+  arg~ : String = "",
+  on_done~ : (String) -> Msg? = fn(_) { None },
+) -> IssuedCmd[Msg, R] {
+  { payload: HostEffect(kind~, target~, arg~, on_done~), phantom: None, }
+}
+
+///|
+/// Inspect the internal `CmdPayload[Msg]` (used by `UiTesting` and runtime hosts).
+pub fn[Msg, R] IssuedCmd::payload(self : IssuedCmd[Msg, R]) -> CmdPayload[Msg] {
+  let _ = self.phantom
+  self.payload
+}
+
+///|
+/// Widen a requirement-free `IssuedCmd[Msg, NoEnv]` into `IssuedCmd[Msg, R]`.
+pub fn[Msg, R] IssuedCmd::relax(
+  self : IssuedCmd[Msg, NoEnv],
+) -> IssuedCmd[Msg, R] {
+  let _ = self.phantom
+  { payload: self.payload, phantom: None, }
+}
+
+///|
+/// Transform the message produced by this command.
+pub fn[A, B, R] IssuedCmd::map(
+  self : IssuedCmd[A, R],
+  f : (A) -> B,
+) -> IssuedCmd[B, R] {
+  let mapped : CmdPayload[B] = match self.payload {
+    InlineSync(name~, group_key~, mode~, run~) =>
+      InlineSync(name~, group_key~, mode~, run=() => f(run()))
+    InlineAsync(name~, group_key~, mode~, run~) =>
+      InlineAsync(name~, group_key~, mode~, run=() => f(run()))
+    ServiceCall(
+      service_id~,
+      name~,
+      group_key~,
+      mode~,
+      args_dyn~,
+      on_success~,
+      on_failure~,
+      invalidates~,
+      optimistic~,
+    ) =>
+      ServiceCall(
+        service_id~,
+        name~,
+        group_key~,
+        mode~,
+        args_dyn~,
+        on_success=fn(d) {
+          match on_success(d) {
+            Some(a) => Some(f(a))
+            None => None
+          }
+        },
+        on_failure=fn(d) {
+          match on_failure(d) {
+            Some(a) => Some(f(a))
+            None => None
+          }
+        },
+        invalidates~,
+        optimistic~,
+      )
+    HostEffect(kind~, target~, arg~, on_done~) =>
+      HostEffect(kind~, target~, arg~, on_done=fn(s) {
+        match on_done(s) {
+          Some(a) => Some(f(a))
+          None => None
+        }
+      })
+  }
+  { payload: mapped, phantom: self.phantom, }
+}
+
+///|
+/// Create a command that immediately emits `msg`.
+pub fn[Msg, R] cmd_succeed(msg : Msg) -> IssuedCmd[Msg, R] {
+  {
+    payload: InlineSync(name="succeed", group_key="succeed", mode=Concurrent, run=fn() {
+      msg
+    }),
+    phantom: None,
+  }
+}
+
+///|
+/// Reusable inline Command definition created with `CmdDef::make` or `CmdDef::make_sync`.
+pub struct CmdDef[Args, A, R] {
+  priv name : String
+  priv mode : CmdMode
+  priv async_run : (async (Args) -> A)?
+  priv sync_run : ((Args) -> A)?
+  priv phantom : R?
+}
+
+///|
+/// Define an async Command whose body runs on `moonbitlang/core/async` with cancellation support.
+pub fn[Args, A, R] CmdDef::make(
+  name : String,
+  run : async (Args) -> A,
+  mode~ : CmdMode = Concurrent,
+) -> CmdDef[Args, A, R] {
+  { name, mode, async_run: Some(run), sync_run: None, phantom: None, }
+}
+
+///|
+/// Define a synchronous Command whose body runs directly without async overhead.
+pub fn[Args, A, R] CmdDef::make_sync(
+  name : String,
+  run : (Args) -> A,
+  mode~ : CmdMode = Concurrent,
+) -> CmdDef[Args, A, R] {
+  { name, mode, async_run: None, sync_run: Some(run), phantom: None, }
+}
+
+///|
+/// Issue this `CmdDef` with `args` and optional `group_key`.
+pub fn[Args, A, R] CmdDef::issue(
+  self : CmdDef[Args, A, R],
+  args : Args,
+  group_key? : String,
+) -> IssuedCmd[A, R] {
+  let gk = group_key.unwrap_or(self.name)
+  match self.async_run {
+    Some(f) =>
+      {
+        payload: InlineAsync(name=self.name, group_key=gk, mode=self.mode, run=() => {
+          f(args)
+        }),
+        phantom: self.phantom,
+      }
+    None =>
+      match self.sync_run {
+        Some(f) =>
+          {
+            payload: InlineSync(name=self.name, group_key=gk, mode=self.mode, run=() => {
+              f(args)
+            }),
+            phantom: self.phantom,
+          }
+        None => abort("CmdDef missing runner")
+      }
+  }
+}
+
+///|
+/// Return the command name.
+pub fn[Args, A, R] CmdDef::name(self : CmdDef[Args, A, R]) -> String {
+  self.name
+}
+
+///|
+/// Return whether this `CmdDef` is currently running in `ViewCtx`.
+pub fn[Props, Args, A, R] ViewCtx::is_running(
+  self : ViewCtx[Props],
+  cmd : CmdDef[Args, A, R],
+  group_key? : String,
+) -> Bool {
+  self.is_running_key(cmd.name, group_key?)
+}
+
+///|
+/// Decoupled Command Service declaration separating signature, concurrency mode, invalidation,
+/// and optimistic patches from concrete implementation (`to_layer` / `to_layer_sync`).
+pub struct CmdService[Args, A, E, R] {
+  priv id : Int32
+  priv key : String
+  priv mode : CmdMode
+  priv args_slot : SlotKey[Args]
+  priv ok_slot : SlotKey[A]
+  priv err_slot : SlotKey[E]
+  priv invalidates : ((Args) -> Array[QueryTarget])?
+  priv optimistic : ((Args) -> Array[QueryPatch])?
+  priv phantom : R?
+}
+
+///|
+/// Declare a typed `CmdService[Args, A, E, R]`.
+pub fn[Args, A, E, R] CmdService::make(
+  key : String,
+  mode~ : CmdMode = Concurrent,
+  invalidates? : (Args) -> Array[QueryTarget],
+  optimistic? : (Args) -> Array[QueryPatch],
+) -> CmdService[Args, A, E, R] {
+  {
+    id: alloc_id(),
+    key,
+    mode,
+    args_slot: SlotKey::new(),
+    ok_slot: SlotKey::new(),
+    err_slot: SlotKey::new(),
+    invalidates,
+    optimistic,
+    phantom: None,
+  }
+}
+
+///|
+/// Return the unique numeric service identifier of this `CmdService`.
+pub fn[Args, A, E, R] CmdService::id(self : CmdService[Args, A, E, R]) -> Int32 {
+  self.id
+}
+
+///|
+/// Return the descriptive key name of this `CmdService`.
+pub fn[Args, A, E, R] CmdService::key(
+  self : CmdService[Args, A, E, R],
+) -> String {
+  self.key
+}
+
+///|
+/// Pack a success result `value` for deterministic `StoryCursor::resolve_service`.
+pub fn[Args, A, E, R] CmdService::pack_ok(
+  self : CmdService[Args, A, E, R],
+  value : A,
+) -> Dyn {
+  self.ok_slot.pack(value)
+}
+
+///|
+/// Pack a failure error `err` for deterministic `StoryCursor::fail_service`.
+pub fn[Args, A, E, R] CmdService::pack_err(
+  self : CmdService[Args, A, E, R],
+  err : E,
+) -> Dyn {
+  self.err_slot.pack(err)
+}
+
+///|
+/// Issue this `CmdService` with `args`, exhaustively mapping success and failure into `Msg`.
+pub fn[Args, A, E, R, Msg] CmdService::issue_match(
+  self : CmdService[Args, A, E, R],
+  args : Args,
+  on_success~ : (A) -> Msg,
+  on_failure~ : (E) -> Msg,
+  group_key? : String,
+) -> IssuedCmd[Msg, R] {
+  let ok_slot = self.ok_slot
+  let err_slot = self.err_slot
+  let inv = match self.invalidates {
+    Some(f) => f(args)
+    None => []
+  }
+  let opt = match self.optimistic {
+    Some(f) => f(args)
+    None => []
+  }
+  {
+    payload: ServiceCall(
+      service_id=self.id,
+      name=self.key,
+      group_key=group_key.unwrap_or(self.key),
+      mode=self.mode,
+      args_dyn=self.args_slot.pack(args),
+      on_success=fn(d) {
+        match ok_slot.unpack(d) {
+          Some(v) => Some(on_success(v))
+          None => None
+        }
+      },
+      on_failure=fn(d) {
+        match err_slot.unpack(d) {
+          Some(e) => Some(on_failure(e))
+          None => None
+        }
+      },
+      invalidates=inv,
+      optimistic=opt,
+    ),
+    phantom: self.phantom,
+  }
+}
+
+///|
+/// Attach an async implementation `async (Args) -> A raise E` as a `Layer[R]`.
+pub fn[Args, A, E : Error, R] CmdService::to_layer(
+  self : CmdService[Args, A, E, R],
+  handler : async (Args) -> A raise E,
+) -> Layer[R] {
+  let args_slot = self.args_slot
+  let ok_slot = self.ok_slot
+  let err_slot = self.err_slot
+  let _ = self.phantom
+  Layer::single(
+    CmdHandler(
+      self.id,
+      Async(d => {
+        match args_slot.unpack(d) {
+          Some(args) =>
+            try {
+              let v = handler(args)
+              Ok(ok_slot.pack(v))
+            } catch {
+              e => Err(err_slot.pack(e))
+            }
+          None => abort("CmdService::to_layer args type mismatch")
+        }
+      }),
+    ),
+  )
+}
+
+///|
+/// Attach a synchronous implementation `(Args) -> A raise E` as a `Layer[R]`.
+pub fn[Args, A, E : Error, R] CmdService::to_layer_sync(
+  self : CmdService[Args, A, E, R],
+  handler : (Args) -> A raise E,
+) -> Layer[R] {
+  let args_slot = self.args_slot
+  let ok_slot = self.ok_slot
+  let err_slot = self.err_slot
+  let _ = self.phantom
+  Layer::single(
+    CmdHandler(
+      self.id,
+      Sync(fn(d) {
+        match args_slot.unpack(d) {
+          Some(args) =>
+            try {
+              let v = handler(args)
+              Ok(ok_slot.pack(v))
+            } catch {
+              e => Err(err_slot.pack(e))
+            }
+          None => abort("CmdService::to_layer_sync args type mismatch")
+        }
+      }),
+    ),
+  )
+}
+
+///|
+/// Internal descriptor for a declarative component query slot evaluated against `(Props, Model)`.
+pub struct CompQuery[Props, Model] {
+  slot_name : String
+  query_id : Int32
+  query_name : String
+  stale_time_ms : Int64
+  args_fn : (Props, Model) -> (String, Dyn)?
+  encode_value : ((Dyn) -> Json?)?
+  decode_value : ((Json) -> Dyn?)?
+  pack_initial : () -> Dyn
+  pack_loading : (Dyn?) -> Dyn
+  pack_success : (Dyn) -> Dyn
+  pack_failure : (Dyn, Dyn?) -> Dyn
+  extract_ok_dyn : (Dyn) -> Dyn?
+}
+
+///|
+/// Shared Query key backed by `Ui`'s SWR reactive cache (`QueryKey::make`).
+pub struct QueryKey[Args, A, E] {
+  priv id : Int32
+  priv name : String
+  priv stale_time_ms : Int64
+  priv args_slot : SlotKey[Args]
+  priv ok_slot : SlotKey[A]
+  priv err_slot : SlotKey[E]
+  priv result_slot : SlotKey[AsyncResult[A, E]]
+  priv encode_args : (Args) -> String
+  priv value_codec : Codec[A]?
+}
+
+///|
+/// Create a `QueryKey[Args, A, E]` whose `Args` are serialized via `ToJson` as cache keys.
+pub fn[Args : ToJson, A, E] QueryKey::make(
+  name : String,
+  stale_time_ms~ : Int64 = 0L,
+  value_codec? : Codec[A],
+) -> QueryKey[Args, A, E] {
+  {
+    id: alloc_id(),
+    name,
+    stale_time_ms,
+    args_slot: SlotKey::new(),
+    ok_slot: SlotKey::new(),
+    err_slot: SlotKey::new(),
+    result_slot: SlotKey::new(),
+    encode_args: fn(a) { ToJson::to_json(a).stringify() },
+    value_codec,
+  }
+}
+
+///|
+/// Return the unique query id.
+pub fn[Args, A, E] QueryKey::id(self : QueryKey[Args, A, E]) -> Int32 {
+  self.id
+}
+
+///|
+/// Return the query name.
+pub fn[Args, A, E] QueryKey::name(self : QueryKey[Args, A, E]) -> String {
+  self.name
+}
+
+///|
+/// Invalidate all entries of this query when a `CmdService` succeeds.
+pub fn[Args, A, E] QueryKey::target(self : QueryKey[Args, A, E]) -> QueryTarget {
+  AllEntries(self.id)
+}
+
+///|
+/// Invalidate a single `(self, args)` entry when a `CmdService` succeeds.
+pub fn[Args, A, E] QueryKey::entry(
+  self : QueryKey[Args, A, E],
+  args : Args,
+) -> QueryTarget {
+  SingleEntry(self.id, (self.encode_args)(args))
+}
+
+///|
+/// Build an optimistic `QueryPatch` updating `(self, args)` with `transform`.
+pub fn[Args, A, E] QueryKey::patch(
+  self : QueryKey[Args, A, E],
+  args : Args,
+  transform : (A?) -> A,
+) -> QueryPatch {
+  let result_slot = self.result_slot
+  QueryPatch::new(self.id, (self.encode_args)(args), fn(prev_opt) {
+    let prev_val : A? = match prev_opt {
+      Some(d) =>
+        match result_slot.unpack(d) {
+          Some(r) => r.value()
+          None => None
+        }
+      None => None
+    }
+    result_slot.pack(AsyncResult::success(transform(prev_val)))
+  })
+}
+
+///|
+/// Attach an async fetcher `async (Args) -> A raise E` as a `Layer[NoEnv]`.
+pub fn[Args, A, E : Error] QueryKey::to_layer(
+  self : QueryKey[Args, A, E],
+  fetcher : async (Args) -> A raise E,
+) -> Layer[NoEnv] {
+  let args_slot = self.args_slot
+  let ok_slot = self.ok_slot
+  let err_slot = self.err_slot
+  Layer::single(
+    QueryHandler(
+      self.id,
+      Async(d => {
+        match args_slot.unpack(d) {
+          Some(args) =>
+            try {
+              let v = fetcher(args)
+              Ok(ok_slot.pack(v))
+            } catch {
+              e => Err(err_slot.pack(e))
+            }
+          None => abort("QueryKey::to_layer args type mismatch")
+        }
+      }),
+    ),
+  )
+}
+
+///|
+/// Attach a synchronous fetcher `(Args) -> A raise E` as a `Layer[NoEnv]`.
+pub fn[Args, A, E : Error] QueryKey::to_layer_sync(
+  self : QueryKey[Args, A, E],
+  fetcher : (Args) -> A raise E,
+) -> Layer[NoEnv] {
+  let args_slot = self.args_slot
+  let ok_slot = self.ok_slot
+  let err_slot = self.err_slot
+  Layer::single(
+    QueryHandler(
+      self.id,
+      Sync(fn(d) {
+        match args_slot.unpack(d) {
+          Some(args) =>
+            try {
+              let v = fetcher(args)
+              Ok(ok_slot.pack(v))
+            } catch {
+              e => Err(err_slot.pack(e))
+            }
+          None => abort("QueryKey::to_layer_sync args type mismatch")
+        }
+      }),
+    ),
+  )
+}
+
+///|
+/// Pack an `AsyncResult[A, E]` for deterministic `StoryCursor::set_query`.
+pub fn[Args, A, E] QueryKey::pack_result(
+  self : QueryKey[Args, A, E],
+  res : AsyncResult[A, E],
+) -> Dyn {
+  self.result_slot.pack(res)
+}
+
+///|
+/// Bind this `QueryKey` to a component slot name (`QuerySlot`) with an argument selector.
+pub fn[Args, A, E, Props, Model] QueryKey::slot(
+  self : QueryKey[Args, A, E],
+  slot_name : String,
+  select_args : (Props, Model) -> Args?,
+) -> QuerySlot[Props, Model, A, E] {
+  let args_slot = self.args_slot
+  let ok_slot = self.ok_slot
+  let err_slot = self.err_slot
+  let result_slot = self.result_slot
+  let encode_args = self.encode_args
+  let codec_opt = self.value_codec
+  let encode_value : ((Dyn) -> Json?)? = match codec_opt {
+    Some(codec) =>
+      Some(fn(d) {
+        match ok_slot.unpack(d) {
+          Some(v) => Some(codec.encode(v))
+          None => None
+        }
+      })
+    None => None
+  }
+  let decode_value : ((Json) -> Dyn?)? = match codec_opt {
+    Some(codec) =>
+      Some(fn(j) {
+        try {
+          let v = codec.decode(j)
+          Some(ok_slot.pack(v))
+        } catch {
+          _ => None
+        }
+      })
+    None => None
+  }
+  let comp_q : CompQuery[Props, Model] = {
+    slot_name,
+    query_id: self.id,
+    query_name: self.name,
+    stale_time_ms: self.stale_time_ms,
+    args_fn: fn(p, m) {
+      match select_args(p, m) {
+        Some(a) => Some((encode_args(a), args_slot.pack(a)))
+        None => None
+      }
+    },
+    encode_value,
+    decode_value,
+    pack_initial: fn() { result_slot.pack(AsyncResult::initial()) },
+    pack_loading: fn(prev_opt) {
+      let prev_val : A? = match prev_opt {
+        Some(d) =>
+          match result_slot.unpack(d) {
+            Some(r) => r.value()
+            None => None
+          }
+        None => None
+      }
+      match prev_val {
+        Some(v) => result_slot.pack(AsyncResult::loading(previous=v))
+        None => result_slot.pack(AsyncResult::loading())
+      }
+    },
+    pack_success: fn(ok_dyn) {
+      match ok_slot.unpack(ok_dyn) {
+        Some(v) => result_slot.pack(AsyncResult::success(v))
+        None => result_slot.pack(AsyncResult::initial())
+      }
+    },
+    pack_failure: fn(err_dyn, prev_opt) {
+      let prev_val : A? = match prev_opt {
+        Some(d) =>
+          match result_slot.unpack(d) {
+            Some(r) => r.value()
+            None => None
+          }
+        None => None
+      }
+      match err_slot.unpack(err_dyn) {
+        Some(e) =>
+          match prev_val {
+            Some(v) => result_slot.pack(AsyncResult::failure(e, previous=v))
+            None => result_slot.pack(AsyncResult::failure(e))
+          }
+        None => result_slot.pack(AsyncResult::initial())
+      }
+    },
+    extract_ok_dyn: fn(res_dyn) {
+      match result_slot.unpack(res_dyn) {
+        Some(r) =>
+          match r.view() {
+            Success(v) => Some(ok_slot.pack(v))
+            _ => None
+          }
+        None => None
+      }
+    },
+  }
+  { slot_name, result_slot, comp_q, }
+}
+
+///|
+/// A `QueryKey` bundled with its own fetcher (`BoundQuery::make`), mirroring `opraying/effect-ui`.
+pub struct BoundQuery[Args, A, E] {
+  priv key : QueryKey[Args, A, E]
+  priv layer : Layer[NoEnv]
+}
+
+///|
+/// Define a `BoundQuery` with an async fetcher `async (Args) -> A raise E`.
+pub fn[Args : ToJson, A, E : Error] BoundQuery::make(
+  name : String,
+  fetcher : async (Args) -> A raise E,
+  stale_time_ms~ : Int64 = 0L,
+  value_codec? : Codec[A],
+) -> BoundQuery[Args, A, E] {
+  let key : QueryKey[Args, A, E] = QueryKey::make(
+    name,
+    stale_time_ms~,
+    value_codec?,
+  )
+  let layer = key.to_layer(fetcher)
+  { key, layer, }
+}
+
+///|
+/// Define a `BoundQuery` with a synchronous fetcher `(Args) -> A raise E`.
+pub fn[Args : ToJson, A, E : Error] BoundQuery::make_sync(
+  name : String,
+  fetcher : (Args) -> A raise E,
+  stale_time_ms~ : Int64 = 0L,
+  value_codec? : Codec[A],
+) -> BoundQuery[Args, A, E] {
+  let key : QueryKey[Args, A, E] = QueryKey::make(
+    name,
+    stale_time_ms~,
+    value_codec?,
+  )
+  let layer = key.to_layer_sync(fetcher)
+  { key, layer, }
+}
+
+///|
+/// Return the underlying `QueryKey[Args, A, E]`.
+pub fn[Args, A, E] BoundQuery::key(
+  self : BoundQuery[Args, A, E],
+) -> QueryKey[Args, A, E] {
+  self.key
+}
+
+///|
+/// Return the `Layer[NoEnv]` providing this query's fetcher.
+pub fn[Args, A, E] BoundQuery::to_layer(
+  self : BoundQuery[Args, A, E],
+) -> Layer[NoEnv] {
+  self.layer
+}
+
+///|
+/// Invalidate all cached entries of this `BoundQuery`.
+pub fn[Args, A, E] BoundQuery::target(
+  self : BoundQuery[Args, A, E],
+) -> QueryTarget {
+  self.key.target()
+}
+
+///|
+/// Invalidate a single cached entry of this `BoundQuery`.
+pub fn[Args, A, E] BoundQuery::entry(
+  self : BoundQuery[Args, A, E],
+  args : Args,
+) -> QueryTarget {
+  self.key.entry(args)
+}
+
+///|
+/// Build an optimistic `QueryPatch` for `(self, args)`.
+pub fn[Args, A, E] BoundQuery::patch(
+  self : BoundQuery[Args, A, E],
+  args : Args,
+  transform : (A?) -> A,
+) -> QueryPatch {
+  self.key.patch(args, transform)
+}
+
+///|
+/// Bind this `BoundQuery` into a typed component `QuerySlot`.
+pub fn[Args, A, E, Props, Model] BoundQuery::slot(
+  self : BoundQuery[Args, A, E],
+  slot_name : String,
+  select_args : (Props, Model) -> Args?,
+) -> QuerySlot[Props, Model, A, E] {
+  self.key.slot(slot_name, select_args)
+}
+
+///|
+/// Strongly-typed handle pairing a `CompQuery` declaration with typed reads from `ViewCtx`.
+pub struct QuerySlot[Props, Model, A, E] {
+  priv slot_name : String
+  priv result_slot : SlotKey[AsyncResult[A, E]]
+  priv comp_q : CompQuery[Props, Model]
+}
+
+///|
+/// Produce the `CompQuery[Props, Model]` entry to pass into a component's `queries=[...]` list.
+pub fn[Props, Model, A, E] QuerySlot::decl(
+  self : QuerySlot[Props, Model, A, E],
+) -> CompQuery[Props, Model] {
+  self.comp_q
+}
+
+///|
+/// Read the current `AsyncResult[A, E]` of this slot inside `view(h, model)`.
+pub fn[Props, Model, A, E] QuerySlot::read(
+  self : QuerySlot[Props, Model, A, E],
+  h : ViewCtx[Props],
+) -> AsyncResult[A, E] {
+  match h.read_query_dyn(self.slot_name) {
+    Some(d) =>
+      match self.result_slot.unpack(d) {
+        Some(r) => r
+        None => AsyncResult::initial()
+      }
+    None => AsyncResult::initial()
+  }
+}
+
+///|
+/// Return the slot name.
+pub fn[Props, Model, A, E] QuerySlot::name(
+  self : QuerySlot[Props, Model, A, E],
+) -> String {
+  self.slot_name
+}
+
+///|
+/// Internal subscription runner kind.
+pub enum SubKind[Msg] {
+  SyncSub(((Msg) -> Unit) -> () -> Unit)
+  AsyncSub(async ((Msg) -> Unit) -> Unit)
+  RouterSub((String) -> Msg?)
+}
+
+///|
+/// Keyed subscription returned from a component's `subscriptions` callback.
+pub struct SubItem[Msg, R] {
+  priv key : String
+  priv kind : SubKind[Msg]
+  priv phantom : R?
+}
+
+///|
+/// Create a keyed async subscription whose task runs until the key disappears or the component unmounts.
+pub fn[Msg, R] SubItem::make(
+  key : String,
+  run : async ((Msg) -> Unit) -> Unit,
+) -> SubItem[Msg, R] {
+  { key, kind: AsyncSub(run), phantom: None, }
+}
+
+///|
+/// Create a keyed synchronous subscription returning a teardown closure.
+pub fn[Msg, R] SubItem::make_sync(
+  key : String,
+  subscribe : ((Msg) -> Unit) -> () -> Unit,
+) -> SubItem[Msg, R] {
+  { key, kind: SyncSub(subscribe), phantom: None, }
+}
+
+///|
+/// Subscribe to a `PubSub[A]` broadcast hub, mapping each published value into `Msg`.
+pub fn[A, Msg, R] SubItem::from_pubsub(
+  key : String,
+  hub : PubSub[A],
+  to_msg : (A) -> Msg,
+) -> SubItem[Msg, R] {
+  {
+    key,
+    kind: SyncSub(fn(emit) { hub.subscribe_sync(fn(v) { emit(to_msg(v)) }) }),
+    phantom: None,
+  }
+}
+
+///|
+/// Subscribe to a reactive `Signal[A]`, emitting `to_msg(next)` on each change.
+pub fn[A, Msg, R] SubItem::from_signal(
+  key : String,
+  sig : Signal[A],
+  to_msg : (A) -> Msg,
+) -> SubItem[Msg, R] {
+  {
+    key,
+    kind: SyncSub(fn(emit) { sig.subscribe(fn(v) { emit(to_msg(v)) }) }),
+    phantom: None,
+  }
+}
+
+///|
+/// Create a router URL change subscription (used internally by `TypedRoutes`).
+pub fn[Msg, R] SubItem::router(
+  key : String,
+  on_url : (String) -> Msg?,
+) -> SubItem[Msg, R] {
+  { key, kind: RouterSub(on_url), phantom: None, }
+}
+
+///|
+/// Return the reconciliation key of this subscription.
+pub fn[Msg, R] SubItem::key(self : SubItem[Msg, R]) -> String {
+  let _ = self.phantom
+  self.key
+}
+
+///|
+/// Read the internal `SubKind[Msg]` (used by runtime hosts).
+pub fn[Msg, R] SubItem::kind(self : SubItem[Msg, R]) -> SubKind[Msg] {
+  self.kind
+}
+
+///|
+/// Map messages produced by this subscription through `f`.
+pub fn[A, B, R] SubItem::map(
+  self : SubItem[A, R],
+  f : (A) -> B,
+) -> SubItem[B, R] {
+  let mapped : SubKind[B] = match self.kind {
+    SyncSub(sub) => SyncSub(fn(emit) { sub(fn(a) { emit(f(a)) }) })
+    AsyncSub(run) => AsyncSub(emit => run(fn(a) { emit(f(a)) }))
+    RouterSub(on_url) =>
+      RouterSub(fn(url) {
+        match on_url(url) {
+          Some(a) => Some(f(a))
+          None => None
+        }
+      })
+  }
+  { key: self.key, kind: mapped, phantom: self.phantom, }
+}

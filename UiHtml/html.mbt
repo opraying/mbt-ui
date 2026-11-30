@@ -1,0 +1,331 @@
+/// - **Overlay**: builder-values — Pure-MoonBit HTML5 component constructors, fluent element builders, and DOM command helpers (`native + js`).
+
+///|
+/// Bounding client rectangle returned by `html_measure`.
+#derive(Eq, Debug)
+pub(all) struct Rect {
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+///|
+/// Build an HTML-vocabulary Elm-Architecture component (`UiComp`).
+pub fn[Props, Model, Msg, R] html_component(
+  name : String,
+  init~ : (@Ui.InitCtx[Props, Model, Msg, R]) -> @Ui.UpdateStep[Model, Msg, R],
+  update~ : (@Ui.UpdateCtx[Props, Model, Msg, R], Msg) -> @Ui.UpdateStep[
+    Model,
+    Msg,
+    R,
+  ],
+  view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R],
+  subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]],
+  queries? : ArrayView[@Ui.CompQuery[Props, Model]],
+  model_codec? : @Ui.Codec[Model],
+) -> @Ui.UiComp[Props, Model, Msg, R] {
+  @Ui.UiComp::make(
+    name,
+    init~,
+    update~,
+    view~,
+    subscriptions?,
+    queries?,
+    model_codec?,
+  )
+}
+
+///|
+/// Build an event-emitting HTML component (`UiEmitComp`) for parent `ViewCtx::child_on`.
+pub fn[Props, Model, Msg, Ev, R] html_emit_component(
+  name : String,
+  init~ : (@Ui.EmitInitCtx[Props, Model, Msg, Ev, R]) -> @Ui.EmitStep[
+    Model,
+    Msg,
+    Ev,
+    R,
+  ],
+  update~ : (@Ui.EmitUpdateCtx[Props, Model, Msg, Ev, R], Msg) -> @Ui.EmitStep[
+    Model,
+    Msg,
+    Ev,
+    R,
+  ],
+  view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R],
+  subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]],
+  queries? : ArrayView[@Ui.CompQuery[Props, Model]],
+  model_codec? : @Ui.Codec[Model],
+) -> @Ui.UiEmitComp[Props, Model, Msg, Ev, R] {
+  @Ui.UiEmitComp::make(
+    name,
+    init~,
+    update~,
+    view~,
+    subscriptions?,
+    queries?,
+    model_codec?,
+  )
+}
+
+///|
+/// Focus the element referenced by `el_ref` after commit and emit `on_done(found)`.
+pub fn[N, Msg, R] html_focus(
+  el_ref : @Ui.ElemRef[N],
+  on_done : (Bool) -> Msg,
+  prevent_scroll~ : Bool = false,
+) -> @Ui.IssuedCmd[Msg, R] {
+  @Ui.IssuedCmd::host_effect(
+    kind="html_focus",
+    target=el_ref.name(),
+    arg=if prevent_scroll { "1" } else { "0" },
+    on_done=fn(s) { Some(on_done(s == "true")) },
+  )
+}
+
+///|
+/// Blur the element referenced by `el_ref` after commit and emit `on_done(found)`.
+pub fn[N, Msg, R] html_blur(
+  el_ref : @Ui.ElemRef[N],
+  on_done : (Bool) -> Msg,
+) -> @Ui.IssuedCmd[Msg, R] {
+  @Ui.IssuedCmd::host_effect(kind="html_blur", target=el_ref.name(), on_done=fn(
+    s,
+  ) {
+    Some(on_done(s == "true"))
+  })
+}
+
+///|
+/// Measure the bounding `Rect?` of `el_ref` after commit.
+pub fn[N, Msg, R] html_measure(
+  el_ref : @Ui.ElemRef[N],
+  on_rect : (Rect?) -> Msg,
+) -> @Ui.IssuedCmd[Msg, R] {
+  @Ui.IssuedCmd::host_effect(kind="html_measure", target=el_ref.name(), on_done=fn(
+    raw,
+  ) {
+    if raw == "" || raw == "none" {
+      Some(on_rect(None))
+    } else {
+      Some(on_rect(Some({ x: 0.0, y: 0.0, width: 0.0, height: 0.0, })))
+    }
+  })
+}
+
+///|
+/// Join non-empty CSS class names separated by a single space.
+pub fn join_class_names(names : ArrayView[String]) -> String {
+  let out : Array[String] = []
+  for raw in names {
+    let trimmed = raw.trim().to_owned()
+    if trimmed != "" {
+      out.push(trimmed)
+    }
+  }
+  out.join(" ")
+}
+
+///|
+/// Start building a `<div>` element.
+pub fn[Props, Msg, R] html_div(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("div")
+}
+
+///|
+/// Start building a `<span>` element.
+pub fn[Props, Msg, R] html_span(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("span")
+}
+
+///|
+/// Start building a `<p>` element.
+pub fn[Props, Msg, R] html_p(h : @Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("p")
+}
+
+///|
+/// Start building a `<main>` element.
+pub fn[Props, Msg, R] html_main(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("main")
+}
+
+///|
+/// Start building a `<header>` element.
+pub fn[Props, Msg, R] html_header(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("header")
+}
+
+///|
+/// Start building a `<footer>` element.
+pub fn[Props, Msg, R] html_footer(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("footer")
+}
+
+///|
+/// Start building a `<section>` element.
+pub fn[Props, Msg, R] html_section(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("section")
+}
+
+///|
+/// Start building a `<nav>` element.
+pub fn[Props, Msg, R] html_nav(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("nav")
+}
+
+///|
+/// Start building an `<article>` element.
+pub fn[Props, Msg, R] html_article(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("article")
+}
+
+///|
+/// Start building an `<aside>` element.
+pub fn[Props, Msg, R] html_aside(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("aside")
+}
+
+///|
+/// Start building an `<h1>` element.
+pub fn[Props, Msg, R] html_h1(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("h1")
+}
+
+///|
+/// Start building an `<h2>` element.
+pub fn[Props, Msg, R] html_h2(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("h2")
+}
+
+///|
+/// Start building an `<h3>` element.
+pub fn[Props, Msg, R] html_h3(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("h3")
+}
+
+///|
+/// Start building a `<ul>` element.
+pub fn[Props, Msg, R] html_ul(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("ul")
+}
+
+///|
+/// Start building an `<ol>` element.
+pub fn[Props, Msg, R] html_ol(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("ol")
+}
+
+///|
+/// Start building an `<li>` element.
+pub fn[Props, Msg, R] html_li(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("li")
+}
+
+///|
+/// Start building an `<a>` element.
+pub fn[Props, Msg, R] html_a(h : @Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("a")
+}
+
+///|
+/// Start building a `<button>` element.
+pub fn[Props, Msg, R] html_button(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("button")
+}
+
+///|
+/// Start building an `<input>` element.
+pub fn[Props, Msg, R] html_input(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("input")
+}
+
+///|
+/// Start building a `<textarea>` element.
+pub fn[Props, Msg, R] html_textarea(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("textarea")
+}
+
+///|
+/// Start building a `<select>` element.
+pub fn[Props, Msg, R] html_select(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("select")
+}
+
+///|
+/// Start building an `<option>` element.
+pub fn[Props, Msg, R] html_option(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("option")
+}
+
+///|
+/// Start building a `<label>` element.
+pub fn[Props, Msg, R] html_label(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("label")
+}
+
+///|
+/// Start building a `<form>` element.
+pub fn[Props, Msg, R] html_form(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("form")
+}
+
+///|
+/// Start building a `<dialog>` element.
+pub fn[Props, Msg, R] html_dialog(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("dialog")
+}
+
+///|
+/// Start building an `<output>` element.
+pub fn[Props, Msg, R] html_output(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("output")
+}

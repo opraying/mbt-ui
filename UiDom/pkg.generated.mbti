@@ -1,0 +1,44 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui/UiDom"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/js/Dom",
+  "opraying/ui/Ui",
+}
+
+// Values
+pub fn current_browser_url() -> String
+
+pub fn decode_hydration_json(String?) -> @json.Json? raise UiHtmlMountError
+
+pub fn[Props, Model, Msg] hydrate_by_id(@Dom.Document, String, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, script_id? : String) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError
+
+pub fn[Props, Model, Msg] hydrate_or_mount_by_id(@Dom.Document, String, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, script_id? : String) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError
+
+pub fn[Props, Model, Msg] mount_by_id(@Dom.Document, String, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError
+
+pub fn[Props, Model, Msg] mount_in_element(@Dom.Document, @Dom.Element, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, hydrated_state? : @json.Json) -> MountedDomRoot[Model, Msg]
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror UiHtmlMountError {
+  ElementNotFound(String)
+  InvalidHydrationJson(String)
+  DomOperationFailed(String)
+}
+pub impl Show for UiHtmlMountError
+
+// Types and methods
+pub struct MountedDomRoot[Model, Msg] {
+  // private fields
+}
+pub fn[Model, Msg] MountedDomRoot::dispose(Self[Model, Msg]) -> Unit
+pub fn[Model, Msg] MountedDomRoot::model(Self[Model, Msg]) -> Model
+pub fn[Model, Msg] MountedDomRoot::send(Self[Model, Msg], Msg) -> Unit
+pub async fn[Model, Msg] MountedDomRoot::settle(Self[Model, Msg]) -> Unit
+
+// Type aliases
+
+// Traits

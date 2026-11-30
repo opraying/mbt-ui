@@ -1,0 +1,63 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui/UiTesting"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/ui/Ui",
+}
+
+// Values
+pub fn locator_attr(String, value? : String) -> Locator
+
+pub fn locator_role(String, name? : String) -> Locator
+
+pub fn locator_test_id(String) -> Locator
+
+pub fn locator_text(String, exact? : Bool) -> Locator
+
+pub fn[Props, Model, Msg] mount_test_root(@Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, initial_url? : String, hydrated_state? : @json.Json) -> TestRoot[Model, Msg]
+
+pub fn[Props, Model, Msg, R] story_open(@Ui.UiComp[Props, Model, Msg, R], Props) -> StoryCursor[Props, Model, Msg, R]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Locator {
+  ByTestId(String)
+  ByText(String, exact~ : Bool)
+  ByAttr(String, value~ : String?)
+  ByRole(String, name~ : String?)
+}
+
+pub struct StoryCursor[Props, Model, Msg, R] {
+  // private fields
+}
+pub fn[Props, Model, Msg, R] StoryCursor::expect_none(Self[Props, Model, Msg, R]) -> Unit
+pub fn[Props, Model, Msg, R, Args, A, E, SR] StoryCursor::fail_service(Self[Props, Model, Msg, R], @Ui.CmdService[Args, A, E, SR], E) -> Unit
+pub fn[Props, Model, Msg, R] StoryCursor::model(Self[Props, Model, Msg, R]) -> Model
+pub fn[Props, Model, Msg, R] StoryCursor::resolve_cmd(Self[Props, Model, Msg, R]) -> Unit
+pub fn[Props, Model, Msg, R, Args, A, E, SR] StoryCursor::resolve_service(Self[Props, Model, Msg, R], @Ui.CmdService[Args, A, E, SR], A) -> Unit
+pub fn[Props, Model, Msg, R] StoryCursor::send(Self[Props, Model, Msg, R], Msg) -> Unit
+pub fn[Props, Model, Msg, R, Args, A, E] StoryCursor::set_query(Self[Props, Model, Msg, R], @Ui.QuerySlot[Props, Model, A, E], @Ui.QueryKey[Args, A, E], @Ui.AsyncResult[A, E]) -> Unit
+pub fn[Props, Model, Msg, R] StoryCursor::was_invalidated(Self[Props, Model, Msg, R], @Ui.QueryTarget) -> Bool
+
+pub struct TestRoot[Model, Msg] {
+  // private fields
+}
+pub fn[Model, Msg] TestRoot::click_text(Self[Model, Msg], String) -> Unit
+pub fn[Model, Msg] TestRoot::dispose(Self[Model, Msg]) -> Unit
+pub fn[Model, Msg] TestRoot::fire(Self[Model, Msg], Locator, String) -> Unit
+pub fn[Model, Msg] TestRoot::fire_payload(Self[Model, Msg], Locator, String, @Ui.DomEventPayload) -> Unit
+pub fn[Model, Msg] TestRoot::fire_value(Self[Model, Msg], Locator, String, String) -> Unit
+pub fn[Model, Msg] TestRoot::html(Self[Model, Msg]) -> String
+pub fn[Model, Msg] TestRoot::log_count(Self[Model, Msg]) -> Int32
+pub fn[Model, Msg] TestRoot::model(Self[Model, Msg]) -> Model
+pub fn[Model, Msg] TestRoot::send(Self[Model, Msg], Msg) -> Unit
+pub async fn[Model, Msg] TestRoot::settle(Self[Model, Msg], budget? : Int32) -> Unit
+pub fn[Model, Msg] TestRoot::text(Self[Model, Msg]) -> String
+
+// Type aliases
+
+// Traits

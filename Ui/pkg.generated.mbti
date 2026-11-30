@@ -1,12 +1,592 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "opraying/ui/Ui"
 
+import {
+  "moonbitlang/core/async/aqueue",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
 // Values
+pub fn alloc_id() -> Int32
+
+pub fn[Msg, R] cmd_succeed(Msg) -> IssuedCmd[Msg, R]
+
+pub fn[N] elem_ref(String) -> ElemRef[N]
+
+pub fn form_field(String, required? : String, rules? : ArrayView[FormRule], initial? : String) -> FormFieldDef
+
+pub fn head_link(rel~ : String, href~ : String) -> HeadEntry
+
+pub fn head_meta(name~ : String, content~ : String) -> HeadEntry
+
+pub fn head_title(String) -> HeadEntry
+
+pub fn[Msg, R] router_back_cmd(on_done? : (String) -> Msg) -> IssuedCmd[Msg, R]
+
+pub fn[Msg, R] router_forward_cmd(on_done? : (String) -> Msg) -> IssuedCmd[Msg, R]
+
+pub fn[Msg, R] router_push_cmd(String, on_done? : (String) -> Msg) -> IssuedCmd[Msg, R]
+
+pub fn[Msg, R] router_replace_cmd(String, on_done? : (String) -> Msg) -> IssuedCmd[Msg, R]
+
 pub fn version() -> String
 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub struct AsyncResult[A, E] {
+  // private fields
+}
+pub fn[A, E] AsyncResult::error_option(Self[A, E]) -> E?
+pub fn[A, E] AsyncResult::failure(E, previous? : A) -> Self[A, E]
+pub fn[A, E] AsyncResult::initial(waiting? : Bool) -> Self[A, E]
+pub fn[A, E] AsyncResult::is_waiting(Self[A, E]) -> Bool
+pub fn[A, E] AsyncResult::loading(previous? : A) -> Self[A, E]
+pub fn[A, E] AsyncResult::success(A) -> Self[A, E]
+pub fn[A, E] AsyncResult::value(Self[A, E]) -> A?
+pub fn[A, E] AsyncResult::view(Self[A, E]) -> AsyncResultView[A, E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AsyncResultView[A, E] {
+  Initial
+  Loading(previous~ : A?)
+  Success(A)
+  Failure(E, previous~ : A?)
+}
+
+pub struct BoundQuery[Args, A, E] {
+  // private fields
+}
+pub fn[Args, A, E] BoundQuery::entry(Self[Args, A, E], Args) -> QueryTarget
+pub fn[Args, A, E] BoundQuery::key(Self[Args, A, E]) -> QueryKey[Args, A, E]
+pub fn[Args : @json.ToJson, A, E : Error] BoundQuery::make(String, async (Args) -> A raise E, stale_time_ms? : Int64, value_codec? : Codec[A]) -> Self[Args, A, E]
+pub fn[Args : @json.ToJson, A, E : Error] BoundQuery::make_sync(String, (Args) -> A raise E, stale_time_ms? : Int64, value_codec? : Codec[A]) -> Self[Args, A, E]
+pub fn[Args, A, E] BoundQuery::patch(Self[Args, A, E], Args, (A?) -> A) -> QueryPatch
+pub fn[Args, A, E, Props, Model] BoundQuery::slot(Self[Args, A, E], String, (Props, Model) -> Args?) -> QuerySlot[Props, Model, A, E]
+pub fn[Args, A, E] BoundQuery::target(Self[Args, A, E]) -> QueryTarget
+pub fn[Args, A, E] BoundQuery::to_layer(Self[Args, A, E]) -> Layer[NoEnv]
+
+pub struct ChildInstance {
+  // private fields
+}
+
+pub struct ChildMount[Msg] {
+  comp_name : String
+  key : String
+  keep_alive : Bool
+  props_dyn : Dyn
+  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext) -> ChildInstance
+  on_emit : (Dyn) -> Msg?
+}
+
+pub struct CmdDef[Args, A, R] {
+  // private fields
+}
+pub fn[Args, A, R] CmdDef::issue(Self[Args, A, R], Args, group_key? : String) -> IssuedCmd[A, R]
+pub fn[Args, A, R] CmdDef::make(String, async (Args) -> A, mode? : CmdMode) -> Self[Args, A, R]
+pub fn[Args, A, R] CmdDef::make_sync(String, (Args) -> A, mode? : CmdMode) -> Self[Args, A, R]
+pub fn[Args, A, R] CmdDef::name(Self[Args, A, R]) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CmdMode {
+  Concurrent
+  Switch
+  Queue
+}
+pub impl Show for CmdMode
+
+pub enum CmdPayload[Msg] {
+  InlineSync(name~ : String, group_key~ : String, mode~ : CmdMode, run~ : () -> Msg)
+  InlineAsync(name~ : String, group_key~ : String, mode~ : CmdMode, run~ : async () -> Msg)
+  ServiceCall(service_id~ : Int32, name~ : String, group_key~ : String, mode~ : CmdMode, args_dyn~ : Dyn, on_success~ : (Dyn) -> Msg?, on_failure~ : (Dyn) -> Msg?, invalidates~ : Array[QueryTarget], optimistic~ : Array[QueryPatch])
+  HostEffect(kind~ : String, target~ : String, arg~ : String, on_done~ : (String) -> Msg?)
+}
+
+pub struct CmdService[Args, A, E, R] {
+  // private fields
+}
+pub fn[Args, A, E, R] CmdService::id(Self[Args, A, E, R]) -> Int32
+pub fn[Args, A, E, R, Msg] CmdService::issue_match(Self[Args, A, E, R], Args, on_success~ : (A) -> Msg, on_failure~ : (E) -> Msg, group_key? : String) -> IssuedCmd[Msg, R]
+pub fn[Args, A, E, R] CmdService::key(Self[Args, A, E, R]) -> String
+pub fn[Args, A, E, R] CmdService::make(String, mode? : CmdMode, invalidates? : (Args) -> Array[QueryTarget], optimistic? : (Args) -> Array[QueryPatch]) -> Self[Args, A, E, R]
+pub fn[Args, A, E, R] CmdService::pack_err(Self[Args, A, E, R], E) -> Dyn
+pub fn[Args, A, E, R] CmdService::pack_ok(Self[Args, A, E, R], A) -> Dyn
+pub fn[Args, A, E : Error, R] CmdService::to_layer(Self[Args, A, E, R], async (Args) -> A raise E) -> Layer[R]
+pub fn[Args, A, E : Error, R] CmdService::to_layer_sync(Self[Args, A, E, R], (Args) -> A raise E) -> Layer[R]
+
+pub struct Codec[T] {
+  // private fields
+}
+pub fn[T] Codec::decode(Self[T], @json.Json) -> T raise @json.JsonDecodeError
+pub fn[T] Codec::encode(Self[T], T) -> @json.Json
+pub fn[T : @json.ToJson + @json.FromJson] Codec::json() -> Self[T]
+
+pub struct CompQuery[Props, Model] {
+  slot_name : String
+  query_id : Int32
+  query_name : String
+  stale_time_ms : Int64
+  args_fn : (Props, Model) -> (String, Dyn)?
+  encode_value : ((Dyn) -> @json.Json?)?
+  decode_value : ((@json.Json) -> Dyn?)?
+  pack_initial : () -> Dyn
+  pack_loading : (Dyn?) -> Dyn
+  pack_success : (Dyn) -> Dyn
+  pack_failure : (Dyn, Dyn?) -> Dyn
+  extract_ok_dyn : (Dyn) -> Dyn?
+}
+
+pub struct DomEventPayload {
+  // private fields
+}
+pub fn DomEventPayload::checked(Self) -> Bool
+pub fn DomEventPayload::is_default_prevented(Self) -> Bool
+pub fn DomEventPayload::key(Self) -> String
+pub fn DomEventPayload::make(value? : String, checked? : Bool, key? : String) -> Self
+pub fn DomEventPayload::mark_default_prevented(Self) -> Unit
+pub fn DomEventPayload::value(Self) -> String
+
+pub struct Dyn {
+  // private fields
+}
+
+pub struct ElemRef[N] {
+  // private fields
+}
+pub fn[N] ElemRef::at(Self[N], String) -> Self[N]
+pub fn[N] ElemRef::name(Self[N]) -> String
+
+pub struct EmitInitCtx[Props, Model, Msg, Ev, R] {
+  // private fields
+}
+pub fn[Props, Model, Msg, Ev, R] EmitInitCtx::props(Self[Props, Model, Msg, Ev, R]) -> Props
+pub fn[Props, Model, Msg, Ev, R] EmitInitCtx::set(Self[Props, Model, Msg, Ev, R], Model) -> EmitStep[Model, Msg, Ev, R]
+
+pub struct EmitStep[Model, Msg, Ev, R] {
+  // private fields
+}
+pub fn[Model, Msg, Ev, R] EmitStep::emit(Self[Model, Msg, Ev, R], Ev) -> Self[Model, Msg, Ev, R]
+pub fn[Model, Msg, Ev, R] EmitStep::run(Self[Model, Msg, Ev, R], ArrayView[IssuedCmd[Msg, R]]) -> Self[Model, Msg, Ev, R]
+pub fn[Model, Msg, Ev, R] EmitStep::run_one(Self[Model, Msg, Ev, R], IssuedCmd[Msg, R]) -> Self[Model, Msg, Ev, R]
+pub fn[Model, Msg, Ev, R] EmitStep::set(Self[Model, Msg, Ev, R], Model) -> Self[Model, Msg, Ev, R]
+
+pub struct EmitUpdateCtx[Props, Model, Msg, Ev, R] {
+  // private fields
+}
+pub fn[Props, Model, Msg, Ev, R] EmitUpdateCtx::emit(Self[Props, Model, Msg, Ev, R], Ev) -> EmitStep[Model, Msg, Ev, R]
+pub fn[Props, Model, Msg, Ev, R] EmitUpdateCtx::model(Self[Props, Model, Msg, Ev, R]) -> Model
+pub fn[Props, Model, Msg, Ev, R] EmitUpdateCtx::props(Self[Props, Model, Msg, Ev, R]) -> Props
+pub fn[Props, Model, Msg, Ev, R, A, E] EmitUpdateCtx::query_result(Self[Props, Model, Msg, Ev, R], QuerySlot[Props, Model, A, E]) -> AsyncResult[A, E]
+pub fn[Props, Model, Msg, Ev, R] EmitUpdateCtx::run(Self[Props, Model, Msg, Ev, R], ArrayView[IssuedCmd[Msg, R]]) -> EmitStep[Model, Msg, Ev, R]
+pub fn[Props, Model, Msg, Ev, R] EmitUpdateCtx::set(Self[Props, Model, Msg, Ev, R], Model) -> EmitStep[Model, Msg, Ev, R]
+
+pub struct EventBinding[Msg] {
+  event : String
+  prevent_default : PreventDefault
+  handler : (DomEventPayload) -> Msg?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FieldView[A] {
+  NotValidated(A)
+  Validating(A)
+  Valid(A)
+  Invalid(A, Array[String])
+}
+pub impl[A : Show] Show for FieldView[A]
+
+pub struct FormFieldDef {
+  // private fields
+}
+
+pub struct FormReport {
+  // private fields
+}
+pub fn FormReport::field_view(Self, String) -> FieldView[String]
+pub fn FormReport::is_valid(Self) -> Bool
+
+pub struct FormRule {
+  // private fields
+}
+pub fn FormRule::custom((String) -> String?) -> Self
+pub fn FormRule::email(message? : String) -> Self
+pub fn FormRule::max_length(Int32, message? : String) -> Self
+pub fn FormRule::min_length(Int32, message? : String) -> Self
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub struct FormState {
+  values : Map[String, String]
+  touched : Map[String, Bool]
+  dirty : Map[String, Bool]
+  submitted : Bool
+}
+
+pub struct FormValidator {
+  // private fields
+}
+pub fn FormValidator::blur(Self, FormState, String) -> FormState
+pub fn FormValidator::change(Self, FormState, String, String) -> FormState
+pub fn FormValidator::field_view(Self, FormState, String) -> FieldView[String]
+pub fn FormValidator::init(Self) -> FormState
+pub fn FormValidator::make_strings(ArrayView[FormFieldDef], mode? : ValidationMode) -> Self
+pub fn FormValidator::submit(Self, FormState) -> (FormState, Bool)
+pub fn FormValidator::validate(Self, FormState) -> FormReport
+
+pub struct Graph {
+  // private fields
+}
+pub fn[T] Graph::batch(Self, () -> T) -> T
+pub fn Graph::default_graph() -> Self
+pub fn Graph::dispose_owner(Self, Owner) -> Unit
+pub fn Graph::effect(Self, () -> Unit) -> ReactiveEffect
+pub fn[T : Eq] Graph::memo(Self, () -> T) -> Memo[T]
+pub fn[T] Graph::memo_with(Self, () -> T, same~ : (T, T) -> Bool) -> Memo[T]
+pub fn Graph::new() -> Self
+pub fn Graph::on_cleanup(Self, () -> Unit) -> Unit
+pub fn[T : Eq] Graph::signal(Self, T) -> Signal[T]
+pub fn[T] Graph::signal_with(Self, T, same~ : (T, T) -> Bool) -> Signal[T]
+pub fn[T] Graph::untrack(Self, () -> T) -> T
+pub fn[T] Graph::with_owner(Self, (Owner) -> T) -> T
+
+pub(all) enum HandlerRunner {
+  Sync((Dyn) -> ServiceOutcome)
+  Async(async (Dyn) -> ServiceOutcome)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HeadEntry {
+  Title(String)
+  Meta(name~ : String, content~ : String)
+  Link(rel~ : String, href~ : String)
+}
+
+pub struct InitCtx[Props, Model, Msg, R] {
+  // private fields
+}
+pub fn[Props, Model, Msg, R] InitCtx::props(Self[Props, Model, Msg, R]) -> Props
+pub fn[Props, Model, Msg, R] InitCtx::set(Self[Props, Model, Msg, R], Model) -> UpdateStep[Model, Msg, R]
+
+pub struct IssuedCmd[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] IssuedCmd::host_effect(kind~ : String, target? : String, arg? : String, on_done? : (String) -> Msg?) -> Self[Msg, R]
+pub fn[A, B, R] IssuedCmd::map(Self[A, R], (A) -> B) -> Self[B, R]
+pub fn[Msg, R] IssuedCmd::payload(Self[Msg, R]) -> CmdPayload[Msg]
+pub fn[Msg, R] IssuedCmd::relax(Self[Msg, NoEnv]) -> Self[Msg, R]
+
+pub struct Layer[ROut] {
+  // private fields
+}
+pub fn Layer::empty() -> Self[NoEnv]
+pub fn[ROut] Layer::entries(Self[ROut]) -> Array[LayerEntry]
+pub fn[R] Layer::merge(Self[R], Self[R]) -> Self[R]
+pub fn[R1, R2, ROut] Layer::merge2(Self[R1], Self[R2], (R1, R2) -> ROut) -> Self[ROut]
+pub fn[ROut] Layer::single(LayerEntry) -> Self[ROut]
+
+pub(all) enum LayerEntry {
+  CmdHandler(Int32, HandlerRunner)
+  QueryHandler(Int32, HandlerRunner)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct MatchedRoute {
+  // private fields
+}
+pub fn MatchedRoute::hash(Self) -> String
+pub fn MatchedRoute::make(String, params? : ArrayView[(String, String)], search? : String, hash? : String) -> Self
+pub fn MatchedRoute::param(Self, String) -> String?
+pub fn MatchedRoute::search(Self) -> String
+pub fn MatchedRoute::tag(Self) -> String
+
+pub struct Memo[T] {
+  // private fields
+}
+pub fn[T] Memo::get(Self[T]) -> T
+pub fn[T] Memo::peek(Self[T]) -> T
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MessageLogEntry {
+  path : String
+  kind : String
+  detail : String
+}
+
+pub struct MountedTree[Model, Msg] {
+  // private fields
+}
+pub fn[Model, Msg] MountedTree::dispose(Self[Model, Msg]) -> Unit
+pub fn[Model, Msg] MountedTree::export_state_json(Self[Model, Msg]) -> @json.Json
+pub fn[Model, Msg] MountedTree::model(Self[Model, Msg]) -> Model
+pub fn[Props, Model, Msg] MountedTree::mount(UiComp[Props, Model, Msg, NoEnv], Props, RuntimeContext) -> Self[Model, Msg]
+pub fn[Model, Msg] MountedTree::render(Self[Model, Msg]) -> RenderedNode
+pub fn[Model, Msg] MountedTree::runtime(Self[Model, Msg]) -> RuntimeContext
+pub fn[Model, Msg] MountedTree::send(Self[Model, Msg], Msg) -> Unit
+pub async fn[Model, Msg] MountedTree::settle(Self[Model, Msg], budget? : Int32) -> Unit
+
+pub struct NoEnv(Unit)
+pub fn NoEnv::new() -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct Owner(Int32)
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PreventDefault {
+  Never
+  WhenHandled
+  Always
+}
+pub impl Show for PreventDefault
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PropValue {
+  Str(String)
+  Bool(Bool)
+  Num(Double)
+}
+
+pub struct Provided[S] {
+  // private fields
+}
+pub fn[S] Provided::is_phantom(Self[S]) -> Bool
+pub fn[S] Provided::new() -> Self[S]
+
+pub struct PubSub[A] {
+  // private fields
+}
+pub fn[A] PubSub::publish(Self[A], A) -> Bool
+pub fn[A] PubSub::subscribe_queue(Self[A]) -> (@aqueue.Queue[A], () -> Unit)
+pub fn[A] PubSub::subscribe_sync(Self[A], (A) -> Unit) -> () -> Unit
+pub fn[A] PubSub::unbounded() -> Self[A]
+
+pub struct QueryKey[Args, A, E] {
+  // private fields
+}
+pub fn[Args, A, E] QueryKey::entry(Self[Args, A, E], Args) -> QueryTarget
+pub fn[Args, A, E] QueryKey::id(Self[Args, A, E]) -> Int32
+pub fn[Args : @json.ToJson, A, E] QueryKey::make(String, stale_time_ms? : Int64, value_codec? : Codec[A]) -> Self[Args, A, E]
+pub fn[Args, A, E] QueryKey::name(Self[Args, A, E]) -> String
+pub fn[Args, A, E] QueryKey::pack_result(Self[Args, A, E], AsyncResult[A, E]) -> Dyn
+pub fn[Args, A, E] QueryKey::patch(Self[Args, A, E], Args, (A?) -> A) -> QueryPatch
+pub fn[Args, A, E, Props, Model] QueryKey::slot(Self[Args, A, E], String, (Props, Model) -> Args?) -> QuerySlot[Props, Model, A, E]
+pub fn[Args, A, E] QueryKey::target(Self[Args, A, E]) -> QueryTarget
+pub fn[Args, A, E : Error] QueryKey::to_layer(Self[Args, A, E], async (Args) -> A raise E) -> Layer[NoEnv]
+pub fn[Args, A, E : Error] QueryKey::to_layer_sync(Self[Args, A, E], (Args) -> A raise E) -> Layer[NoEnv]
+
+pub struct QueryPatch {
+  // private fields
+}
+pub fn QueryPatch::apply(Self, Dyn?) -> Dyn
+pub fn QueryPatch::entry_key(Self) -> String
+pub fn QueryPatch::new(Int32, String, (Dyn?) -> Dyn) -> Self
+pub fn QueryPatch::query_id(Self) -> Int32
+
+pub struct QuerySlot[Props, Model, A, E] {
+  // private fields
+}
+pub fn[Props, Model, A, E] QuerySlot::decl(Self[Props, Model, A, E]) -> CompQuery[Props, Model]
+pub fn[Props, Model, A, E] QuerySlot::name(Self[Props, Model, A, E]) -> String
+pub fn[Props, Model, A, E] QuerySlot::read(Self[Props, Model, A, E], ViewCtx[Props]) -> AsyncResult[A, E]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum QueryTarget {
+  AllEntries(Int32)
+  SingleEntry(Int32, String)
+}
+
+pub struct ReactiveEffect {
+  // private fields
+}
+pub fn ReactiveEffect::dispose(Self) -> Unit
+
+pub enum RenderedNode {
+  REmpty
+  RText(String)
+  RFragment(Array[RenderedNode])
+  RElement(tag~ : String, key~ : String?, ref_name~ : String?, attrs~ : Array[(String, String)], props~ : Array[(String, PropValue)], events~ : Array[(String, PreventDefault, (DomEventPayload) -> Unit)], children~ : Array[RenderedNode])
+}
+
+pub struct RuntimeContext {
+  // private fields
+}
+pub fn RuntimeContext::current_url(Self) -> String
+pub async fn RuntimeContext::drain_async(Self, () -> Unit, budget? : Int32) -> Unit
+pub fn RuntimeContext::export_state_json(Self, @json.Json?) -> @json.Json
+pub fn RuntimeContext::graph(Self) -> Graph
+pub fn RuntimeContext::log_count(Self) -> Int32
+pub fn RuntimeContext::new(initial_url? : String, hydrated_state? : @json.Json) -> Self
+pub fn RuntimeContext::notify_url(Self, String) -> Unit
+pub fn RuntimeContext::register_entries(Self, ArrayView[LayerEntry]) -> Unit
+pub fn RuntimeContext::set_host_effect_handler(Self, (String, String, String) -> String) -> Unit
+pub fn RuntimeContext::set_on_dirty(Self, () -> Unit) -> Unit
+
+pub(all) enum ServiceOutcome {
+  Ok(Dyn)
+  Err(Dyn)
+}
+
+pub struct Signal[T] {
+  // private fields
+}
+pub fn[T] Signal::get(Self[T]) -> T
+pub fn[T : Eq] Signal::new(T) -> Self[T]
+pub fn[T] Signal::peek(Self[T]) -> T
+pub fn[T, U : Eq] Signal::select(Self[T], (T) -> U) -> U
+pub fn[T, U] Signal::select_with(Self[T], (T) -> U, same~ : (U, U) -> Bool) -> U
+pub fn[T] Signal::set(Self[T], T) -> Bool
+pub fn[T] Signal::subscribe(Self[T], (T) -> Unit) -> () -> Unit
+pub fn[T] Signal::update(Self[T], (T) -> T) -> Bool
+
+pub struct SlotKey[T] {
+  // private fields
+}
+pub fn[T] SlotKey::id(Self[T]) -> Int32
+pub fn[T] SlotKey::new() -> Self[T]
+pub fn[T] SlotKey::pack(Self[T], T) -> Dyn
+pub fn[T] SlotKey::unpack(Self[T], Dyn) -> T?
+
+pub struct SubItem[Msg, R] {
+  // private fields
+}
+pub fn[A, Msg, R] SubItem::from_pubsub(String, PubSub[A], (A) -> Msg) -> Self[Msg, R]
+pub fn[A, Msg, R] SubItem::from_signal(String, Signal[A], (A) -> Msg) -> Self[Msg, R]
+pub fn[Msg, R] SubItem::key(Self[Msg, R]) -> String
+pub fn[Msg, R] SubItem::kind(Self[Msg, R]) -> SubKind[Msg]
+pub fn[Msg, R] SubItem::make(String, async ((Msg) -> Unit) -> Unit) -> Self[Msg, R]
+pub fn[Msg, R] SubItem::make_sync(String, ((Msg) -> Unit) -> () -> Unit) -> Self[Msg, R]
+pub fn[A, B, R] SubItem::map(Self[A, R], (A) -> B) -> Self[B, R]
+pub fn[Msg, R] SubItem::router(String, (String) -> Msg?) -> Self[Msg, R]
+
+pub enum SubKind[Msg] {
+  SyncSub(((Msg) -> Unit) -> () -> Unit)
+  AsyncSub(async ((Msg) -> Unit) -> Unit)
+  RouterSub((String) -> Msg?)
+}
+
+pub struct TypedRoutes[R] {
+  // private fields
+}
+pub fn[R] TypedRoutes::make(ArrayView[(String, UiRoute)], decode~ : (MatchedRoute) -> R?, encode~ : (R) -> MatchedRoute) -> Self[R]
+pub fn[R] TypedRoutes::parse(Self[R], String) -> R?
+pub fn[R] TypedRoutes::print(Self[R], R) -> String
+pub fn[R, Msg, Env] TypedRoutes::subscription(Self[R], (R) -> Msg, key? : String, on_unmatched? : (String) -> Msg) -> SubItem[Msg, Env]
+pub fn[R, Msg, Env] TypedRoutes::subscription_opt(Self[R], (R?) -> Msg, key? : String) -> SubItem[Msg, Env]
+
+pub struct UiComp[Props, Model, Msg, R] {
+  // private fields
+}
+pub fn[Props, Model, Msg, R] UiComp::make(String, init~ : (InitCtx[Props, Model, Msg, R]) -> UpdateStep[Model, Msg, R], update~ : (UpdateCtx[Props, Model, Msg, R], Msg) -> UpdateStep[Model, Msg, R], view~ : (ViewCtx[Props], Model) -> ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]], queries? : ArrayView[CompQuery[Props, Model]], model_codec? : Codec[Model]) -> Self[Props, Model, Msg, R]
+pub fn[Props, Model, Msg, R] UiComp::name(Self[Props, Model, Msg, R]) -> String
+pub fn[Props, Model, Msg, R] UiComp::provide(Self[Props, Model, Msg, R], Layer[R]) -> Self[Props, Model, Msg, NoEnv]
+pub fn[Props, Model, Msg, R, Args, A, E] UiComp::provide_query(Self[Props, Model, Msg, R], BoundQuery[Args, A, E]) -> Self[Props, Model, Msg, R]
+pub fn[Props, Model, Msg, R] UiComp::run_init(Self[Props, Model, Msg, R], Props) -> (Model, Array[IssuedCmd[Msg, R]])
+pub fn[Props, Model, Msg, R] UiComp::run_update(Self[Props, Model, Msg, R], Props, Model, Msg, Map[String, Dyn]) -> (Model, Array[IssuedCmd[Msg, R]])
+pub fn[Props, Model, Msg, R] UiComp::run_view(Self[Props, Model, Msg, R], Props, Model, Map[String, Dyn], instance_path? : String) -> ViewNode[Msg, R]
+
+pub struct UiEmitComp[Props, Model, Msg, Ev, R] {
+  // private fields
+}
+pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(String, init~ : (EmitInitCtx[Props, Model, Msg, Ev, R]) -> EmitStep[Model, Msg, Ev, R], update~ : (EmitUpdateCtx[Props, Model, Msg, Ev, R], Msg) -> EmitStep[Model, Msg, Ev, R], view~ : (ViewCtx[Props], Model) -> ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]], queries? : ArrayView[CompQuery[Props, Model]], model_codec? : Codec[Model]) -> Self[Props, Model, Msg, Ev, R]
+pub fn[Props, Model, Msg, Ev, R] UiEmitComp::provide(Self[Props, Model, Msg, Ev, R], Layer[R]) -> Self[Props, Model, Msg, Ev, NoEnv]
+pub fn[Props, Model, Msg, Ev, R, Args, A, E] UiEmitComp::provide_query(Self[Props, Model, Msg, Ev, R], BoundQuery[Args, A, E]) -> Self[Props, Model, Msg, Ev, R]
+
+pub struct UiRoute {
+  // private fields
+}
+pub fn UiRoute::make(String, param_names? : ArrayView[String]) -> Self
+pub fn UiRoute::pattern(Self) -> String
+
+pub struct UpdateCtx[Props, Model, Msg, R] {
+  // private fields
+}
+pub fn[Props, Model, Msg, R] UpdateCtx::model(Self[Props, Model, Msg, R]) -> Model
+pub fn[Props, Model, Msg, R] UpdateCtx::props(Self[Props, Model, Msg, R]) -> Props
+pub fn[Props, Model, Msg, R, A, E] UpdateCtx::query_result(Self[Props, Model, Msg, R], QuerySlot[Props, Model, A, E]) -> AsyncResult[A, E]
+pub fn[Props, Model, Msg, R] UpdateCtx::run(Self[Props, Model, Msg, R], ArrayView[IssuedCmd[Msg, R]]) -> UpdateStep[Model, Msg, R]
+pub fn[Props, Model, Msg, R] UpdateCtx::run_one(Self[Props, Model, Msg, R], IssuedCmd[Msg, R]) -> UpdateStep[Model, Msg, R]
+pub fn[Props, Model, Msg, R] UpdateCtx::set(Self[Props, Model, Msg, R], Model) -> UpdateStep[Model, Msg, R]
+
+pub struct UpdateStep[Model, Msg, R] {
+  // private fields
+}
+pub fn[Model, Msg, R] UpdateStep::run(Self[Model, Msg, R], ArrayView[IssuedCmd[Msg, R]]) -> Self[Model, Msg, R]
+pub fn[Model, Msg, R] UpdateStep::run_one(Self[Model, Msg, R], IssuedCmd[Msg, R]) -> Self[Model, Msg, R]
+pub fn[Model, Msg, R] UpdateStep::set(Self[Model, Msg, R], Model) -> Self[Model, Msg, R]
+
+pub enum VNode[Msg] {
+  Empty
+  Text(String)
+  DynText(() -> String)
+  Fragment(Array[VNode[Msg]])
+  Element(tag~ : String, key~ : String?, ref_name~ : String?, attrs~ : Array[(String, String)], props~ : Array[(String, PropValue)], events~ : Array[EventBinding[Msg]], children~ : Array[VNode[Msg]])
+  Child(ChildMount[Msg])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ValidationMode {
+  OnSubmit
+  OnBlur
+  OnChange
+}
+pub impl Show for ValidationMode
+
+pub struct ViewBuilder[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] ViewBuilder::attr(Self[Msg, R], String, String) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::bool_attr(Self[Msg, R], String, Bool) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::children(Self[Msg, R], ArrayView[ViewNode[Msg, R]]) -> ViewNode[Msg, R]
+pub fn[Msg, R] ViewBuilder::class_name(Self[Msg, R], String) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::dyn_text_child(Self[Msg, R], () -> String) -> ViewNode[Msg, R]
+pub fn[Msg, R] ViewBuilder::id(Self[Msg, R], String) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::key(Self[Msg, R], String) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::make(String) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::on(Self[Msg, R], String, Msg) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::on_checked(Self[Msg, R], (Bool) -> Msg) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::on_click(Self[Msg, R], Msg) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::on_ex(Self[Msg, R], String, (DomEventPayload) -> Msg?, prevent_default? : PreventDefault) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::on_input(Self[Msg, R], (String) -> Msg) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::on_key_down(Self[Msg, R], (String) -> Msg?, prevent_default? : Bool) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::on_submit(Self[Msg, R], Msg) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::on_with(Self[Msg, R], String, (DomEventPayload) -> Msg?, prevent_default? : Bool) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::prop_bool(Self[Msg, R], String, Bool) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::prop_num(Self[Msg, R], String, Double) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::prop_str(Self[Msg, R], String, String) -> Self[Msg, R]
+pub fn[Msg, R, N] ViewBuilder::ref_(Self[Msg, R], ElemRef[N]) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::style(Self[Msg, R], String) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::text_child(Self[Msg, R], String) -> ViewNode[Msg, R]
+pub fn[Msg, R] ViewBuilder::to_node(Self[Msg, R]) -> ViewNode[Msg, R]
+
+pub struct ViewCtx[Props] {
+  // private fields
+}
+pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(Self[Props], UiComp[CProps, CModel, CMsg, CR], CProps, key? : String) -> ViewNode[Msg, CR]
+pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(Self[Props], UiEmitComp[CProps, CModel, CMsg, CEv, CR], CProps, on_emit~ : (CEv) -> Msg?, key? : String) -> ViewNode[Msg, CR]
+pub fn[Props, Msg, R] ViewCtx::dyn_text(Self[Props], () -> String) -> ViewNode[Msg, R]
+pub fn[Props, Msg, R] ViewCtx::el(Self[Props], String) -> ViewBuilder[Msg, R]
+pub fn[Props] ViewCtx::id(Self[Props], String, key? : String) -> String
+pub fn[Props, Args, A, R] ViewCtx::is_running(Self[Props], CmdDef[Args, A, R], group_key? : String) -> Bool
+pub fn[Props] ViewCtx::is_running_key(Self[Props], String, group_key? : String) -> Bool
+pub fn[Props, Msg, R] ViewCtx::keep_alive(Self[Props], (Self[Props]) -> ViewNode[Msg, R]) -> ViewNode[Msg, R]
+pub fn[Props] ViewCtx::make(Props) -> Self[Props]
+pub fn[Props] ViewCtx::props(Self[Props]) -> Props
+pub fn[Props] ViewCtx::read_query_dyn(Self[Props], String) -> Dyn?
+pub fn[Props, T] ViewCtx::read_signal(Self[Props], Signal[T]) -> T
+pub fn[Props, T, U : Eq] ViewCtx::select(Self[Props], Signal[T], (T) -> U) -> U
+pub fn[Props, Msg, R] ViewCtx::text(Self[Props], String) -> ViewNode[Msg, R]
+
+pub struct ViewNode[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] ViewNode::empty() -> Self[Msg, R]
+pub fn[Msg, R] ViewNode::fragment(ArrayView[Self[Msg, R]]) -> Self[Msg, R]
+pub fn[Msg, R] ViewNode::from_vnode(VNode[Msg]) -> Self[Msg, R]
+pub fn[A, B, R] ViewNode::map(Self[A, R], (A) -> B) -> Self[B, R]
+pub fn[Msg, R] ViewNode::relax(Self[Msg, NoEnv]) -> Self[Msg, R]
+pub fn[Msg, R] ViewNode::text(String) -> Self[Msg, R]
+pub fn[Msg, R] ViewNode::text_of(Self[Msg, R]) -> String
+pub fn[Msg, R] ViewNode::to_vnode(Self[Msg, R]) -> VNode[Msg]
 
 // Type aliases
 

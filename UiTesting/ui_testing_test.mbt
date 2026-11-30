@@ -1,0 +1,75 @@
+///|
+#derive(Eq, Debug)
+suberror SaveErr {
+  Rejected(String)
+}
+
+///|
+test "StoryCursor drives synchronous update and resolves CmdService with invalidation" {
+  let q : @Ui.QueryKey[Unit, Int32, SaveErr] = @Ui.QueryKey::make("count")
+  let svc : @Ui.CmdService[Int32, Int32, SaveErr, @Ui.Provided[Unit]] = @Ui.CmdService::make(
+    "save",
+    invalidates=fn(_) { [q.target()] },
+  )
+  let comp : @Ui.UiComp[Int32, Int32, String, @Ui.Provided[Unit]] = @UiHtml.html_component(
+    "Counter",
+    init=fn(ctx) { ctx.set(ctx.props()) },
+    update=fn(ctx, msg) {
+      match msg {
+        "inc" =>
+          ctx.run_one(
+            svc.issue_match(
+              ctx.model() + 1,
+              on_success=fn(n) { "saved:\{n}" },
+              on_failure=fn(_) { "err" },
+            ),
+          )
+        "saved:2" => ctx.set(2)
+        _ => ctx.set(-1)
+      }
+    },
+    view=fn(h, m) { @UiHtml.html_p(h).text_child("\{m}") },
+  )
+  let story = @UiTesting.story_open(comp, 1)
+  assert_eq(story.model(), 1)
+  story.send("inc")
+  story.resolve_service(svc, 2)
+  assert_eq(story.model(), 2)
+  assert_true(story.was_invalidated(q.target()))
+  story.send("inc")
+  story.fail_service(svc, Rejected("denied"))
+  assert_eq(story.model(), -1)
+  story.expect_none()
+}
+
+///|
+async test "TestRoot mounts, fires locator events, and settles cleanly on native and js" {
+  let comp : @Ui.UiComp[Unit, Int32, Unit, @Ui.NoEnv] = @UiHtml.html_component(
+    "ClickCounter",
+    init=fn(ctx) { ctx.set(0) },
+    update=fn(ctx, _) { ctx.set(ctx.model() + 1) },
+    view=fn(h, count) {
+      @UiHtml.html_div(h).children([
+        @UiHtml.html_span(h)
+        .attr("data-testid", "val")
+        .text_child("count=\{count}"),
+        @UiHtml.html_button(h)
+        .attr("data-testid", "btn")
+        .on_click(())
+        .text_child("Increment"),
+      ])
+    },
+  )
+  let root = @UiTesting.mount_test_root(comp, ())
+  root.settle()
+  assert_true(root.text().contains("count=0"))
+  root.fire(@UiTesting.locator_test_id("btn"), "click")
+  root.settle()
+  assert_eq(root.model(), 1)
+  assert_true(root.text().contains("count=1"))
+  root.click_text("Increment")
+  root.settle()
+  assert_eq(root.model(), 2)
+  assert_true(root.log_count() >= 2)
+  root.dispose()
+}

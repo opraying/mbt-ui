@@ -18,7 +18,9 @@ fi
 
 case "${MODE}" in
   write)
-    moonfmt -w "${FILES[@]}"
+    for f in "${FILES[@]}"; do
+      moonfmt -w "${f}"
+    done
     echo "fmt: wrote ${#FILES[@]} files"
     ;;
   check)

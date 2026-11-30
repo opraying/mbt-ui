@@ -6,8 +6,12 @@ Pure-MoonBit UI framework (`opraying/ui`, `0.1.0`): zero-FFI `native+js` core ke
 
 | Path | Role |
 | --- | --- |
-| `Ui/` | Core pure-MoonBit UI package (`supported_targets = "native+js"`, zero FFI). |
-| `examples/` | Runnable sample applications (`examples/hello`). |
+| `Ui/` | Core pure-MoonBit UI kernel (`supported_targets = "native+js"`, zero FFI): `Signal`/`Graph`, `SlotKey`/`Dyn`, `Layer`/`NoEnv`/`Provided`, `Codec`, `AsyncResult`, `PubSub`, `ViewBuilder`/`ViewNode`/`ViewCtx`, `CmdDef`/`CmdService`, `QueryKey`/`BoundQuery`/`QuerySlot`, `SubItem`, `UiComp`/`UiEmitComp`/`MountedTree`, `TypedRoutes`, `FormValidator`, `Head`. |
+| `UiHtml/` | HTML5 component/element builders, `html_focus`/`html_blur`/`html_measure`, streaming SSR `render_to_html` & JSON/`"~query"` dehydration (`native+js`). |
+| `UiKit/` | `kit_button`, `kit_input`, 13 headless ARIA parts helpers, `TypeaheadState`, `virtual_list_window` (`native+js`). |
+| `UiTesting/` | Synchronous `StoryCursor` and in-memory `TestRoot` + semantic `Locator`s (`native+js`). |
+| `UiDom/` | Browser DOM host (`mount_in_element`, `mount_by_id`, `hydrate_by_id`, `hydrate_or_mount_by_id`, `BrowserRouter`) over `opraying/js@0.2.0` (`supported_targets = "js"`). |
+| `examples/` | Runnable sample apps (`examples/hello`, `examples/tasks`). |
 | `scripts/` | `ui-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh`. |
 
 ## Invariants

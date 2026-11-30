@@ -1,0 +1,10 @@
+import {
+  "opraying/js/Dom",
+  "opraying/js/Event",
+  "opraying/js/JsRuntime",
+  "opraying/js/Window",
+  "opraying/ui/Ui",
+  "opraying/ui/UiHtml",
+}
+
+supported_targets = "js"
