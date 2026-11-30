@@ -41,6 +41,7 @@ fn rendered_text(node : @Ui.RenderedNode) -> String {
     match n {
       REmpty => ()
       RText(s) => buf.write_string(s)
+      RDynText(compute) => buf.write_string(compute())
       RFragment(xs) =>
         for c in xs {
           go(c)
@@ -56,7 +57,16 @@ fn rendered_text(node : @Ui.RenderedNode) -> String {
 }
 
 ///|
-fn attr_of(attrs : Array[(String, String)], name : String) -> String? {
+fn attr_of(
+  attrs : Array[(String, String)],
+  dyn_attrs : Array[(String, () -> String)],
+  name : String,
+) -> String? {
+  for pair in dyn_attrs {
+    if pair.0 == name {
+      return Some((pair.1)())
+    }
+  }
   for pair in attrs {
     if pair.0 == name {
       return Some(pair.1)
@@ -68,9 +78,9 @@ fn attr_of(attrs : Array[(String, String)], name : String) -> String? {
 ///|
 fn matches_locator(node : @Ui.RenderedNode, loc : Locator) -> Bool {
   match node {
-    RElement(attrs~, ..) =>
+    RElement(attrs~, dyn_attrs~, ..) =>
       match loc {
-        ByTestId(id) => attr_of(attrs, "data-testid") == Some(id)
+        ByTestId(id) => attr_of(attrs, dyn_attrs, "data-testid") == Some(id)
         ByText(target, exact~) => {
           let t = rendered_text(node)
           if exact {
@@ -81,16 +91,16 @@ fn matches_locator(node : @Ui.RenderedNode, loc : Locator) -> Bool {
         }
         ByAttr(name, value~) =>
           match value {
-            Some(v) => attr_of(attrs, name) == Some(v)
-            None => attr_of(attrs, name) is Some(_)
+            Some(v) => attr_of(attrs, dyn_attrs, name) == Some(v)
+            None => attr_of(attrs, dyn_attrs, name) is Some(_)
           }
         ByRole(role, name~) =>
-          if attr_of(attrs, "role") != Some(role) {
+          if attr_of(attrs, dyn_attrs, "role") != Some(role) {
             false
           } else {
             match name {
               Some(expected) =>
-                attr_of(attrs, "aria-label") == Some(expected) ||
+                attr_of(attrs, dyn_attrs, "aria-label") == Some(expected) ||
                 rendered_text(node) == expected
               None => true
             }
@@ -107,7 +117,7 @@ fn find_matching_element(
   loc : Locator,
 ) -> @Ui.RenderedNode? {
   match node {
-    REmpty | RText(_) => None
+    REmpty | RText(_) | RDynText(_) => None
     RFragment(xs) => {
       for c in xs {
         match find_matching_element(c, loc) {

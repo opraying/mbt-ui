@@ -2,7 +2,7 @@
 
 Pure-MoonBit UI framework (`native + js` zero-FFI core + `opraying/js` Web DOM host).
 
-> **Note**: The TypeScript `@effect/ui*` MoonBit binding has moved to [`opraying/effect-ui`](https://github.com/opraying/mbt-effect-ui). This repository (`opraying/ui`) is the first-party pure-MoonBit UI framework combining Signal-backed Fractal TEA, `moonbitlang/core/async` structured cancellation, SWR queries, HTML SSR, zero-FFI testing, and Browser DOM reconciliation over `opraying/js`.
+> **Note**: The TypeScript `@effect/ui*` MoonBit binding has moved to [`opraying/effect-ui`](https://github.com/opraying/mbt-effect-ui). This repository (`opraying/ui`) is the first-party pure-MoonBit UI framework combining `opraying/reactive`-backed Fractal TEA & fine-grained DOM bindings, `moonbitlang/core/async` structured cancellation, SWR queries, HTML SSR, zero-FFI testing, and Browser DOM reconciliation over `opraying/js`.
 
 ## Quick Start
 

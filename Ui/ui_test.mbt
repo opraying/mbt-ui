@@ -13,7 +13,7 @@ suberror TestApiErr {
 
 ///|
 test "opraying/ui scaffold version" {
-  assert_eq(@Ui.version(), "0.2.0")
+  assert_eq(@Ui.version(), "0.3.0")
 }
 
 ///|
@@ -187,6 +187,7 @@ fn extract_text(node : @Ui.RenderedNode) -> String {
   match node {
     REmpty => ""
     RText(s) => s
+    RDynText(compute) => compute()
     RFragment(xs) => xs.map(extract_text).join("")
     RElement(children~, ..) => children.map(extract_text).join("")
   }
@@ -376,4 +377,114 @@ test "props_eq memoizes child render and nested models dehydrate/hydrate" {
   )
   assert_eq(extract_text(tree2.render()), "1|same:11")
   tree2.dispose()
+}
+
+///|
+test "opraying/reactive LazyMemo, PathStore, dyn_text, and dyn_attr integrate cleanly" {
+  let rt = @Ui.RuntimeContext::new()
+  let g = rt.graph()
+  let sig = g.signal("60fps")
+  let lazy_label = g.lazy_memo(fn() { "hud:" + sig.get() })
+  let store = @Ui.PathStore::new(g)
+  let path : Array[@Ui.PathStep] = [@Ui.PathStep::Field("theme")]
+  let theme_val = Ref("light")
+  let comp : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
+    "ReactiveHud",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, _) { ctx.set(()) },
+    view=fn(h, _) {
+      let current = h.read(lazy_label.as_read())
+      h
+      .el("div")
+      .dyn_attr("data-theme", fn() {
+        store.read_at(path, fn() { theme_val.val })
+      })
+      .children([h.text(current + "|"), h.dyn_text(fn() { sig.get() })])
+    },
+  )
+  let tree = @Ui.MountedTree::mount(comp, (), rt)
+  let rendered = tree.render()
+  assert_eq(extract_text(rendered), "hud:60fps|60fps")
+  match rendered {
+    RElement(dyn_attrs~, children~, ..) => {
+      assert_eq(dyn_attrs.length(), 1)
+      assert_eq((dyn_attrs[0].1)(), "light")
+      // Update signal and PathStore without re-running component view: RDynText & dyn_attr see live values
+      ignore(sig.set("120fps"))
+      theme_val.val = "dark"
+      store.notify(path)
+      assert_eq((dyn_attrs[0].1)(), "dark")
+      match children[1] {
+        RDynText(compute) => assert_eq(compute(), "120fps")
+        _ => abort("expected RDynText child")
+      }
+    }
+    _ => abort("expected RElement root")
+  }
+  tree.dispose()
+  store.dispose()
+}
+
+///|
+test "keep_alive parks/unparks child owner and keep_alive_where disposes evicted owner slots" {
+  let rt = @Ui.RuntimeContext::new()
+  let g = rt.graph()
+  let tick = g.signal(0)
+  let base_slots = g.topology().slots().0
+  let hits = Ref(0)
+  let tab_child : @Ui.UiComp[String, Int32, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
+    "ParkedTab",
+    init=fn(ctx) {
+      // Effect owned by this child's reactive Owner!
+      ignore(
+        g.effect(fn() {
+          ignore(tick.get())
+          hits.val += 1
+        }),
+      )
+      ctx.set(0)
+    },
+    update=fn(ctx, _) { ctx.set(ctx.model() + 1) },
+    view=fn(h, count) { h.text("\{h.props()}:\{count}") },
+  )
+  let host : @Ui.UiComp[Unit, (String, Array[String]), String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "ParkedTabsHost",
+    init=fn(ctx) { ctx.set(("a", ["a", "b"])) },
+    update=fn(ctx, msg) {
+      let (_, open) = ctx.model()
+      if msg == "close-a" {
+        ctx.set(("b", ["b"]))
+      } else {
+        ctx.set((msg, open))
+      }
+    },
+    view=fn(h, st) {
+      let (cur, open) = st
+      h.keep_alive_where(alive=k => open.contains(k), fn(kh) {
+        kh.child(tab_child, cur, key=cur)
+      })
+    },
+  )
+  let tree = @Ui.MountedTree::mount(host, (), rt)
+  assert_eq(extract_text(tree.render()), "a:0")
+  assert_eq(hits.val, 1)
+  // While active, tick wakes child a's effect.
+  ignore(tick.set(1))
+  assert_eq(hits.val, 2)
+  // Switch to tab b -> tab a is parked (its effect pauses while offscreen!), tab b mounts (hits=3).
+  tree.send("b")
+  assert_eq(extract_text(tree.render()), "b:0")
+  assert_eq(hits.val, 3)
+  // While tab a is parked, tick only wakes active tab b (+1 -> 4), NOT parked tab a!
+  ignore(tick.set(2))
+  assert_eq(hits.val, 4)
+  // Revive tab a -> tab a unparks and flushes dirty effect (+1 -> 5); tab b parks.
+  tree.send("a")
+  assert_eq(extract_text(tree.render()), "a:0")
+  assert_eq(hits.val, 5)
+  // Evict tab a via keep_alive_where -> tab a disposed, tree disposed -> zero leaked slots!
+  tree.send("close-a")
+  ignore(tree.render())
+  tree.dispose()
+  assert_eq(g.topology().slots().0, base_slots)
 }

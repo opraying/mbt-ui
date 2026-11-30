@@ -2,6 +2,7 @@ import {
   "moonbitlang/core/async",
   "moonbitlang/core/async/aqueue",
   "moonbitlang/core/json",
+  "opraying/reactive/Reactive",
 }
 
 options(

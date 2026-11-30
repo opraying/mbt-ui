@@ -5,12 +5,20 @@ import {
   "moonbitlang/core/async/aqueue",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "opraying/reactive/Reactive",
+  "opraying/reactive/ReactiveTopology",
 }
 
 // Values
 pub fn alloc_id() -> Int32
 
+pub fn[R] batch(() -> R raise?) -> R raise?
+
 pub fn[Msg, R] cmd_succeed(Msg) -> IssuedCmd[Msg, R]
+
+pub fn create_effect(() -> Unit) -> @Reactive.Owner
+
+pub fn create_render_effect(() -> Unit) -> @Reactive.Owner
 
 pub fn[N] elem_ref(String) -> ElemRef[N]
 
@@ -22,6 +30,12 @@ pub fn head_meta(name~ : String, content~ : String) -> HeadEntry
 
 pub fn head_title(String) -> HeadEntry
 
+pub fn longest_increasing_subsequence(ArrayView[Int32]) -> Array[Bool]
+
+pub fn on_cleanup(() -> Unit) -> Unit
+
+pub fn[T] provide_context(@Reactive.ContextKey[T], T) -> Bool
+
 pub fn[Msg, R] router_back_cmd(on_done? : (String) -> Msg) -> IssuedCmd[Msg, R]
 
 pub fn[Msg, R] router_forward_cmd(on_done? : (String) -> Msg) -> IssuedCmd[Msg, R]
@@ -32,7 +46,17 @@ pub fn[Msg, R] router_replace_cmd(String, on_done? : (String) -> Msg) -> IssuedC
 
 pub fn[S, InMsg, Msg, R] send_shared(SharedSlot[S, InMsg], InMsg) -> IssuedCmd[Msg, R]
 
+pub fn[R] unowned(() -> R raise?) -> R raise?
+
+pub fn[R] untrack(() -> R raise?) -> R raise?
+
+pub fn[T] use_context(@Reactive.ContextKey[T]) -> T?
+
 pub fn version() -> String
+
+pub fn[R] with_owner((@Reactive.Owner) -> R raise?) -> R raise?
+
+pub fn[R] with_root(() -> R raise?) -> (@Reactive.Owner, R) raise?
 
 // Errors
 
@@ -237,22 +261,6 @@ pub fn FormValidator::make_strings(ArrayView[FormFieldDef], mode? : ValidationMo
 pub fn FormValidator::submit(Self, FormState) -> (FormState, Bool)
 pub fn FormValidator::validate(Self, FormState) -> FormReport
 
-pub struct Graph {
-  // private fields
-}
-pub fn[T] Graph::batch(Self, () -> T) -> T
-pub fn Graph::default_graph() -> Self
-pub fn Graph::dispose_owner(Self, Owner) -> Unit
-pub fn Graph::effect(Self, () -> Unit) -> ReactiveEffect
-pub fn[T : Eq] Graph::memo(Self, () -> T) -> Memo[T]
-pub fn[T] Graph::memo_with(Self, () -> T, same~ : (T, T) -> Bool) -> Memo[T]
-pub fn Graph::new() -> Self
-pub fn Graph::on_cleanup(Self, () -> Unit) -> Unit
-pub fn[T : Eq] Graph::signal(Self, T) -> Signal[T]
-pub fn[T] Graph::signal_with(Self, T, same~ : (T, T) -> Bool) -> Signal[T]
-pub fn[T] Graph::untrack(Self, () -> T) -> T
-pub fn[T] Graph::with_owner(Self, (Owner) -> T) -> T
-
 pub(all) enum HandlerRunner {
   Sync((Dyn) -> ServiceOutcome)
   Async(async (Dyn) -> ServiceOutcome)
@@ -303,12 +311,6 @@ pub fn MatchedRoute::param(Self, String) -> String?
 pub fn MatchedRoute::search(Self) -> String
 pub fn MatchedRoute::tag(Self) -> String
 
-pub struct Memo[T] {
-  // private fields
-}
-pub fn[T] Memo::get(Self[T]) -> T
-pub fn[T] Memo::peek(Self[T]) -> T
-
 #derive(Eq, @debug.Debug)
 pub(all) struct MessageLogEntry {
   path : String
@@ -330,9 +332,6 @@ pub async fn[Model, Msg] MountedTree::settle(Self[Model, Msg], budget? : Int32) 
 
 pub struct NoEnv(Unit)
 pub fn NoEnv::new() -> Self
-
-#derive(Eq, @debug.Debug)
-pub struct Owner(Int32)
 
 #derive(Eq, @debug.Debug)
 pub(all) enum PreventDefault {
@@ -398,16 +397,12 @@ pub(all) enum QueryTarget {
   SingleEntry(Int32, String)
 }
 
-pub struct ReactiveEffect {
-  // private fields
-}
-pub fn ReactiveEffect::dispose(Self) -> Unit
-
 pub enum RenderedNode {
   REmpty
   RText(String)
+  RDynText(() -> String)
   RFragment(Array[RenderedNode])
-  RElement(tag~ : String, key~ : String?, ref_name~ : String?, attrs~ : Array[(String, String)], props~ : Array[(String, PropValue)], events~ : Array[(String, PreventDefault, (DomEventPayload) -> Unit)], children~ : Array[RenderedNode])
+  RElement(tag~ : String, key~ : String?, ref_name~ : String?, attrs~ : Array[(String, String)], dyn_attrs~ : Array[(String, () -> String)], props~ : Array[(String, PropValue)], events~ : Array[(String, PreventDefault, (DomEventPayload) -> Unit)], children~ : Array[RenderedNode])
 }
 
 pub struct RuntimeContext {
@@ -417,12 +412,12 @@ pub fn RuntimeContext::current_url(Self) -> String
 pub async fn RuntimeContext::drain_async(Self, () -> Unit, budget? : Int32) -> Unit
 pub fn RuntimeContext::export_state_json(Self, @json.Json?) -> @json.Json
 pub fn RuntimeContext::export_state_json_with_models(Self, Map[String, @json.Json]) -> @json.Json
-pub fn RuntimeContext::graph(Self) -> Graph
+pub fn RuntimeContext::graph(Self) -> @Reactive.Graph
 pub fn RuntimeContext::log_count(Self) -> Int32
 pub fn RuntimeContext::log_entries(Self) -> Array[MessageLogEntry]
 pub fn RuntimeContext::new(initial_url? : String, hydrated_state? : @json.Json) -> Self
 pub fn RuntimeContext::notify_url(Self, String) -> Unit
-pub fn[S, InMsg] RuntimeContext::provide_shared(Self, SharedSlot[S, InMsg], S, on_message? : (InMsg) -> Unit) -> Signal[S]
+pub fn[S, InMsg] RuntimeContext::provide_shared(Self, SharedSlot[S, InMsg], S, on_message? : (InMsg) -> Unit) -> @Reactive.Signal[S]
 pub fn RuntimeContext::register_entries(Self, ArrayView[LayerEntry]) -> Unit
 pub fn RuntimeContext::set_host_effect_handler(Self, (String, String, String) -> String) -> Unit
 pub fn RuntimeContext::set_on_dirty(Self, () -> Unit) -> Unit
@@ -445,18 +440,6 @@ pub fn[S : Eq, InMsg] SharedSlot::make(String, default~ : S) -> Self[S, InMsg]
 pub fn[S, InMsg] SharedSlot::make_with(String, default~ : S, same~ : (S, S) -> Bool) -> Self[S, InMsg]
 pub fn[S, InMsg] SharedSlot::name(Self[S, InMsg]) -> String
 
-pub struct Signal[T] {
-  // private fields
-}
-pub fn[T] Signal::get(Self[T]) -> T
-pub fn[T : Eq] Signal::new(T) -> Self[T]
-pub fn[T] Signal::peek(Self[T]) -> T
-pub fn[T, U : Eq] Signal::select(Self[T], (T) -> U) -> U
-pub fn[T, U] Signal::select_with(Self[T], (T) -> U, same~ : (U, U) -> Bool) -> U
-pub fn[T] Signal::set(Self[T], T) -> Bool
-pub fn[T] Signal::subscribe(Self[T], (T) -> Unit) -> () -> Unit
-pub fn[T] Signal::update(Self[T], (T) -> T) -> Bool
-
 pub struct SlotKey[T] {
   // private fields
 }
@@ -469,7 +452,7 @@ pub struct SubItem[Msg, R] {
   // private fields
 }
 pub fn[A, Msg, R] SubItem::from_pubsub(String, PubSub[A], (A) -> Msg) -> Self[Msg, R]
-pub fn[A, Msg, R] SubItem::from_signal(String, Signal[A], (A) -> Msg) -> Self[Msg, R]
+pub fn[A, Msg, R] SubItem::from_signal(String, @Reactive.Signal[A], (A) -> Msg) -> Self[Msg, R]
 pub fn[Msg, R] SubItem::key(Self[Msg, R]) -> String
 pub fn[Msg, R] SubItem::kind(Self[Msg, R]) -> SubKind[Msg]
 pub fn[Msg, R] SubItem::make(String, async ((Msg) -> Unit) -> Unit) -> Self[Msg, R]
@@ -538,7 +521,7 @@ pub enum VNode[Msg] {
   Text(String)
   DynText(() -> String)
   Fragment(Array[VNode[Msg]])
-  Element(tag~ : String, key~ : String?, ref_name~ : String?, attrs~ : Array[(String, String)], props~ : Array[(String, PropValue)], events~ : Array[EventBinding[Msg]], children~ : Array[VNode[Msg]])
+  Element(tag~ : String, key~ : String?, ref_name~ : String?, attrs~ : Array[(String, String)], dyn_attrs~ : Array[(String, () -> String)], props~ : Array[(String, PropValue)], events~ : Array[EventBinding[Msg]], children~ : Array[VNode[Msg]])
   Child(ChildMount[Msg])
 }
 
@@ -557,6 +540,7 @@ pub fn[Msg, R] ViewBuilder::attr(Self[Msg, R], String, String) -> Self[Msg, R]
 pub fn[Msg, R] ViewBuilder::bool_attr(Self[Msg, R], String, Bool) -> Self[Msg, R]
 pub fn[Msg, R] ViewBuilder::children(Self[Msg, R], ArrayView[ViewNode[Msg, R]]) -> ViewNode[Msg, R]
 pub fn[Msg, R] ViewBuilder::class_name(Self[Msg, R], String) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::dyn_attr(Self[Msg, R], String, () -> String) -> Self[Msg, R]
 pub fn[Msg, R] ViewBuilder::dyn_text_child(Self[Msg, R], () -> String) -> ViewNode[Msg, R]
 pub fn[Msg, R] ViewBuilder::id(Self[Msg, R], String) -> Self[Msg, R]
 pub fn[Msg, R] ViewBuilder::key(Self[Msg, R], String) -> Self[Msg, R]
@@ -591,11 +575,12 @@ pub fn[Props, Msg, R] ViewCtx::keep_alive(Self[Props], (Self[Props]) -> ViewNode
 pub fn[Props, Msg, R] ViewCtx::keep_alive_where(Self[Props], alive~ : (String) -> Bool, (Self[Props]) -> ViewNode[Msg, R]) -> ViewNode[Msg, R]
 pub fn[Props] ViewCtx::make(Props) -> Self[Props]
 pub fn[Props] ViewCtx::props(Self[Props]) -> Props
+pub fn[Props, T] ViewCtx::read(Self[Props], @Reactive.ReadSignal[T]) -> T
 pub fn[Props] ViewCtx::read_query_dyn(Self[Props], String) -> Dyn?
 pub fn[Props, S, InMsg] ViewCtx::read_shared(Self[Props], SharedSlot[S, InMsg]) -> S
 pub fn[Props, S, InMsg, U : Eq] ViewCtx::read_shared_select(Self[Props], SharedSlot[S, InMsg], (S) -> U) -> U
-pub fn[Props, T] ViewCtx::read_signal(Self[Props], Signal[T]) -> T
-pub fn[Props, T, U : Eq] ViewCtx::select(Self[Props], Signal[T], (T) -> U) -> U
+pub fn[Props, T] ViewCtx::read_signal(Self[Props], @Reactive.Signal[T]) -> T
+pub fn[Props, T, U : Eq] ViewCtx::select(Self[Props], @Reactive.Signal[T], (T) -> U) -> U
 pub fn[Props, Msg, R] ViewCtx::text(Self[Props], String) -> ViewNode[Msg, R]
 
 pub struct ViewNode[Msg, R] {
@@ -611,5 +596,34 @@ pub fn[Msg, R] ViewNode::text_of(Self[Msg, R]) -> String
 pub fn[Msg, R] ViewNode::to_vnode(Self[Msg, R]) -> VNode[Msg]
 
 // Type aliases
+pub using @Reactive {type ContextKey}
+
+pub using @Reactive {type Graph}
+
+pub using @ReactiveTopology {type Kind}
+
+pub using @Reactive {type LazyMemo}
+
+pub using @Reactive {type Memo}
+
+pub using @ReactiveTopology {type NodeInfo}
+
+pub using @Reactive {type Owner}
+
+pub using @Reactive {type PathNode}
+
+pub using @Reactive {type PathStep}
+
+pub using @Reactive {type PathStore}
+
+pub using @Reactive {type PathVal}
+
+pub using @Reactive {type Owner as ReactiveEffect}
+
+pub using @Reactive {type ReadSignal}
+
+pub using @Reactive {type Signal}
+
+pub using @ReactiveTopology {type Stats}
 
 // Traits

@@ -819,12 +819,14 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
 pub enum RenderedNode {
   REmpty
   RText(String)
+  RDynText(() -> String)
   RFragment(Array[RenderedNode])
   RElement(
     tag~ : String,
     key~ : String?,
     ref_name~ : String?,
     attrs~ : Array[(String, String)],
+    dyn_attrs~ : Array[(String, () -> String)],
     props~ : Array[(String, PropValue)],
     events~ : Array[(String, PreventDefault, (DomEventPayload) -> Unit)],
     children~ : Array[RenderedNode],
@@ -836,6 +838,8 @@ pub enum RenderedNode {
 pub struct ChildInstance {
   priv update_props : (Dyn) -> Unit
   priv render_fn : () -> RenderedNode
+  priv park_fn : () -> Unit
+  priv unpark_fn : () -> Unit
   priv dispose_fn : () -> Unit
   priv sync_queries_fn : () -> Unit
   priv sync_subs_fn : () -> Unit
@@ -1453,7 +1457,7 @@ fn[Msg] render_vnode_with_children(
   match node {
     Empty => REmpty
     Text(s) => RText(s)
-    DynText(g) => RText(g())
+    DynText(g) => RDynText(g)
     Fragment(items) => {
       let out : Array[RenderedNode] = Array(capacity=items.length())
       for item in items {
@@ -1465,7 +1469,16 @@ fn[Msg] render_vnode_with_children(
       }
       RFragment(out)
     }
-    Element(tag~, key~, ref_name~, attrs~, props~, events~, children~) => {
+    Element(
+      tag~,
+      key~,
+      ref_name~,
+      attrs~,
+      dyn_attrs~,
+      props~,
+      events~,
+      children~,
+    ) => {
       let bound_events : Array[
         (String, PreventDefault, (DomEventPayload) -> Unit),
       ] = Array(capacity=events.length())
@@ -1506,6 +1519,7 @@ fn[Msg] render_vnode_with_children(
         key~,
         ref_name~,
         attrs~,
+        dyn_attrs~,
         props~,
         events=bound_events,
         children=out_children,
@@ -1525,6 +1539,7 @@ fn[Msg] render_vnode_with_children(
           match kept_map.get(ckey) {
             Some(revived) => {
               kept_map.remove(ckey)
+              (revived.1.unpark_fn)()
               (revived.1.update_props)(cm.props_dyn)
               children_map[ckey] = revived.1
               revived.1
@@ -1571,7 +1586,12 @@ fn prune_unseen_children(
   }
   for k in dropped {
     match children_map.get(k) {
-      Some(inst) => if !kept_map.contains(k) { (inst.dispose_fn)() }
+      Some(inst) =>
+        if kept_map.contains(k) {
+          (inst.park_fn)()
+        } else {
+          (inst.dispose_fn)()
+        }
       None => ()
     }
     children_map.remove(k)
@@ -1638,18 +1658,6 @@ fn[Props, Model, Msg, R] mount_comp_instance(
   }
   let props_ref : Ref[Props] = Ref(init_props)
   let queries_map : Map[String, Dyn] = Map([])
-  let hydrated_m : Model? = match
-    (rt.hydrated_models.get(path), comp.model_codec) {
-    (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
-    _ => None
-  }
-  let (init_model, init_cmds) = match hydrated_m {
-    Some(m) => (m, [])
-    None => comp.run_init(init_props)
-  }
-  let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(_, _) => {
-    false
-  })
   let children_map : Map[String, ChildInstance] = Map([])
   let kept_map : Map[String, (String, ChildInstance)] = Map([])
   let active_subs : Map[String, () -> Unit] = Map([])
@@ -1658,12 +1666,29 @@ fn[Props, Model, Msg, R] mount_comp_instance(
   let last_shared_rev : Ref[Int32] = Ref(-1)
   let last_query_rev : Ref[Int32] = Ref(-1)
   let cached_render : Ref[RenderedNode?] = Ref(None)
-  let (my_shared, share_syncs) = init_shared_providers(
-    rt,
-    rt.current_shared,
-    comp.shares,
-    init_model,
-    fn(m) { (dispatch_ref.val)(m) },
+  let hydrated_m : Model? = match
+    (rt.hydrated_models.get(path), comp.model_codec) {
+    (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
+    _ => None
+  }
+  let (comp_owner, (init_cmds, model_sig, my_shared, share_syncs)) = rt.graph.root(fn() {
+      let (init_model, init_cmds) = match hydrated_m {
+        Some(m) => (m, [])
+        None => comp.run_init(init_props)
+      }
+      let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(
+        _,
+        _,
+      ) => false)
+      let (my_shared, share_syncs) = init_shared_providers(
+        rt,
+        rt.current_shared,
+        comp.shares,
+        init_model,
+        fn(m) { (dispatch_ref.val)(m) },
+      )
+      (init_cmds, model_sig, my_shared, share_syncs)
+    },
   )
   let sync_queries = () => {
     eval_comp_queries(
@@ -1777,6 +1802,18 @@ fn[Props, Model, Msg, R] mount_comp_instance(
       cached_render.val = Some(rendered)
       rendered
     },
+    park_fn: () => {
+      comp_owner.park()
+      for _, c in children_map {
+        (c.park_fn)()
+      }
+    },
+    unpark_fn: () => {
+      comp_owner.unpark()
+      for _, c in children_map {
+        (c.unpark_fn)()
+      }
+    },
     dispose_fn: () => {
       for _, stop in active_subs {
         stop()
@@ -1790,6 +1827,7 @@ fn[Props, Model, Msg, R] mount_comp_instance(
         (pair.1.dispose_fn)()
       }
       kept_map.clear()
+      comp_owner.dispose()
     },
     sync_queries_fn: sync_queries,
     sync_subs_fn: sync_subs,
@@ -1823,31 +1861,6 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   }
   let props_ref : Ref[Props] = Ref(init_props)
   let queries_map : Map[String, Dyn] = Map([])
-  let hydrated_m : Model? = match
-    (rt.hydrated_models.get(path), comp.model_codec) {
-    (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
-    _ => None
-  }
-  let (init_model, init_cmds, init_events) = match hydrated_m {
-    Some(m) => (m, [], [])
-    None => {
-      let init_step = (comp.init_fn)({
-        props_val: init_props,
-        phantom_m: None,
-        phantom_msg: None,
-        phantom_ev: None,
-        phantom_r: None,
-      })
-      let m = match init_step.model {
-        Some(m) => m
-        None => abort("UiEmitComp::init must call ctx.set(model)")
-      }
-      (m, init_step.cmds, init_step.events)
-    }
-  }
-  let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(_, _) => {
-    false
-  })
   let children_map : Map[String, ChildInstance] = Map([])
   let kept_map : Map[String, (String, ChildInstance)] = Map([])
   let active_subs : Map[String, () -> Unit] = Map([])
@@ -1856,12 +1869,42 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   let last_shared_rev : Ref[Int32] = Ref(-1)
   let last_query_rev : Ref[Int32] = Ref(-1)
   let cached_render : Ref[RenderedNode?] = Ref(None)
-  let (my_shared, share_syncs) = init_shared_providers(
-    rt,
-    rt.current_shared,
-    comp.shares,
-    init_model,
-    fn(m) { (dispatch_ref.val)(m) },
+  let hydrated_m : Model? = match
+    (rt.hydrated_models.get(path), comp.model_codec) {
+    (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
+    _ => None
+  }
+  let (comp_owner, (init_cmds, init_events, model_sig, my_shared, share_syncs)) = rt.graph.root(fn() {
+      let (init_model, init_cmds, init_events) = match hydrated_m {
+        Some(m) => (m, [], [])
+        None => {
+          let init_step = (comp.init_fn)({
+            props_val: init_props,
+            phantom_m: None,
+            phantom_msg: None,
+            phantom_ev: None,
+            phantom_r: None,
+          })
+          let m = match init_step.model {
+            Some(m) => m
+            None => abort("UiEmitComp::init must call ctx.set(model)")
+          }
+          (m, init_step.cmds, init_step.events)
+        }
+      }
+      let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(
+        _,
+        _,
+      ) => false)
+      let (my_shared, share_syncs) = init_shared_providers(
+        rt,
+        rt.current_shared,
+        comp.shares,
+        init_model,
+        fn(m) { (dispatch_ref.val)(m) },
+      )
+      (init_cmds, init_events, model_sig, my_shared, share_syncs)
+    },
   )
   let sync_queries = () => {
     eval_comp_queries(
@@ -2000,6 +2043,18 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       cached_render.val = Some(rendered)
       rendered
     },
+    park_fn: () => {
+      comp_owner.park()
+      for _, c in children_map {
+        (c.park_fn)()
+      }
+    },
+    unpark_fn: () => {
+      comp_owner.unpark()
+      for _, c in children_map {
+        (c.unpark_fn)()
+      }
+    },
     dispose_fn: () => {
       for _, stop in active_subs {
         stop()
@@ -2013,6 +2068,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         (pair.1.dispose_fn)()
       }
       kept_map.clear()
+      comp_owner.dispose()
     },
     sync_queries_fn: sync_queries,
     sync_subs_fn: sync_subs,
@@ -2053,28 +2109,33 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   rt.register_entries(comp.layers)
   let props_ref : Ref[Props] = Ref(props)
   let queries_map : Map[String, Dyn] = Map([])
+  let children_map : Map[String, ChildInstance] = Map([])
+  let kept_map : Map[String, (String, ChildInstance)] = Map([])
+  let active_subs : Map[String, () -> Unit] = Map([])
+  let dispatch_ref : Ref[(Msg) -> Unit] = Ref(fn(_) { () })
   let hydrated_m : Model? = match
     (rt.hydrated_models.get("root"), comp.model_codec) {
     (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
     _ => None
   }
-  let (init_model, init_cmds) = match hydrated_m {
-    Some(m) => (m, [])
-    None => comp.run_init(props)
-  }
-  let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(_, _) => {
-    false
-  })
-  let children_map : Map[String, ChildInstance] = Map([])
-  let kept_map : Map[String, (String, ChildInstance)] = Map([])
-  let active_subs : Map[String, () -> Unit] = Map([])
-  let dispatch_ref : Ref[(Msg) -> Unit] = Ref(fn(_) { () })
-  let (my_shared, share_syncs) = init_shared_providers(
-    rt,
-    rt.root_shared,
-    comp.shares,
-    init_model,
-    fn(m) { (dispatch_ref.val)(m) },
+  let (root_owner, (init_cmds, model_sig, my_shared, share_syncs)) = rt.graph.root(fn() {
+      let (init_model, init_cmds) = match hydrated_m {
+        Some(m) => (m, [])
+        None => comp.run_init(props)
+      }
+      let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(
+        _,
+        _,
+      ) => false)
+      let (my_shared, share_syncs) = init_shared_providers(
+        rt,
+        rt.root_shared,
+        comp.shares,
+        init_model,
+        fn(m) { (dispatch_ref.val)(m) },
+      )
+      (init_cmds, model_sig, my_shared, share_syncs)
+    },
   )
   let sync_queries = () => {
     eval_comp_queries(
@@ -2187,6 +2248,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
         (pair.1.dispose_fn)()
       }
       kept_map.clear()
+      root_owner.dispose()
     },
     export_state_fn: () => {
       let all_models : Map[String, Json] = Map([])

@@ -3,7 +3,7 @@
 ///|
 /// Return the current `opraying/ui` SDK version string.
 pub fn version() -> String {
-  "0.2.0"
+  "0.3.0"
 }
 
 ///|

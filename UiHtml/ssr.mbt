@@ -76,11 +76,12 @@ fn write_rendered_node(node : @Ui.RenderedNode, buf : StringBuilder) -> Unit {
   match node {
     REmpty => ()
     RText(s) => buf.write_string(escape_html_text(s))
+    RDynText(compute) => buf.write_string(escape_html_text(compute()))
     RFragment(items) =>
       for c in items {
         write_rendered_node(c, buf)
       }
-    RElement(tag~, attrs~, props~, children~, ..) => {
+    RElement(tag~, attrs~, dyn_attrs~, props~, children~, ..) => {
       buf.write_char('<')
       buf.write_string(tag)
       let mut has_value_attr = false
@@ -93,6 +94,19 @@ fn write_rendered_node(node : @Ui.RenderedNode, buf : StringBuilder) -> Unit {
         if pair.1 != "" {
           buf.write_string("=\"")
           buf.write_string(escape_html_attr(pair.1))
+          buf.write_char('"')
+        }
+      }
+      for pair in dyn_attrs {
+        let val = (pair.1)()
+        if pair.0 == "value" {
+          has_value_attr = true
+        }
+        buf.write_char(' ')
+        buf.write_string(pair.0)
+        if val != "" {
+          buf.write_string("=\"")
+          buf.write_string(escape_html_attr(val))
           buf.write_char('"')
         }
       }

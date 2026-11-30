@@ -4,6 +4,7 @@ package "opraying/ui/UiTesting"
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "opraying/reactive/Reactive",
   "opraying/ui/Ui",
 }
 
@@ -16,7 +17,7 @@ pub fn locator_test_id(String) -> Locator
 
 pub fn locator_text(String, exact? : Bool) -> Locator
 
-pub fn[Props, Model, Msg, S, InMsg] mount_scene(@Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, @Ui.SharedSlot[S, InMsg], S, initial_url? : String, hydrated_state? : @json.Json) -> (TestRoot[Model, Msg], @Ui.Signal[S], Array[InMsg])
+pub fn[Props, Model, Msg, S, InMsg] mount_scene(@Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, @Ui.SharedSlot[S, InMsg], S, initial_url? : String, hydrated_state? : @json.Json) -> (TestRoot[Model, Msg], @Reactive.Signal[S], Array[InMsg])
 
 pub fn[Props, Model, Msg] mount_test_root(@Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, initial_url? : String, hydrated_state? : @json.Json) -> TestRoot[Model, Msg]
 
@@ -57,7 +58,7 @@ pub fn[Model, Msg] TestRoot::html(Self[Model, Msg]) -> String
 pub fn[Model, Msg] TestRoot::log_count(Self[Model, Msg]) -> Int32
 pub fn[Model, Msg] TestRoot::model(Self[Model, Msg]) -> Model
 pub fn[Model, Msg] TestRoot::press_key(Self[Model, Msg], Locator, String) -> Unit
-pub fn[Model, Msg, S, InMsg] TestRoot::provide_shared(Self[Model, Msg], @Ui.SharedSlot[S, InMsg], S) -> (@Ui.Signal[S], Array[InMsg])
+pub fn[Model, Msg, S, InMsg] TestRoot::provide_shared(Self[Model, Msg], @Ui.SharedSlot[S, InMsg], S) -> (@Reactive.Signal[S], Array[InMsg])
 pub fn[Model, Msg] TestRoot::send(Self[Model, Msg], Msg) -> Unit
 pub async fn[Model, Msg] TestRoot::settle(Self[Model, Msg], budget? : Int32) -> Unit
 pub fn[Model, Msg] TestRoot::text(Self[Model, Msg]) -> String

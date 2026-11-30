@@ -4,6 +4,7 @@ import {
   "opraying/js/Geometry",
   "opraying/js/JsRuntime",
   "opraying/js/Window",
+  "opraying/reactive/Reactive",
   "opraying/ui/Ui",
   "opraying/ui/UiHtml",
 }

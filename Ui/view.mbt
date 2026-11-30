@@ -139,6 +139,7 @@ pub enum VNode[Msg] {
     key~ : String?,
     ref_name~ : String?,
     attrs~ : Array[(String, String)],
+    dyn_attrs~ : Array[(String, () -> String)],
     props~ : Array[(String, PropValue)],
     events~ : Array[EventBinding[Msg]],
     children~ : Array[VNode[Msg]],
@@ -204,7 +205,16 @@ fn[A, B] map_vnode(node : VNode[A], f : (A) -> B) -> VNode[B] {
     Text(s) => Text(s)
     DynText(g) => DynText(g)
     Fragment(items) => Fragment(items.map(fn(n) { map_vnode(n, f) }))
-    Element(tag~, key~, ref_name~, attrs~, props~, events~, children~) => {
+    Element(
+      tag~,
+      key~,
+      ref_name~,
+      attrs~,
+      dyn_attrs~,
+      props~,
+      events~,
+      children~,
+    ) => {
       let mapped_events = events.map(fn(ev) {
         let h = ev.handler
         {
@@ -224,6 +234,7 @@ fn[A, B] map_vnode(node : VNode[A], f : (A) -> B) -> VNode[B] {
         key~,
         ref_name~,
         attrs~,
+        dyn_attrs~,
         props~,
         events=mapped_events,
         children=mapped_children,
@@ -290,6 +301,7 @@ pub struct ViewBuilder[Msg, R] {
   priv mut key_opt : String?
   priv mut ref_opt : String?
   priv attrs : Array[(String, String)]
+  priv dyn_attrs : Array[(String, () -> String)]
   priv props : Array[(String, PropValue)]
   priv events : Array[EventBinding[Msg]]
   priv phantom : R?
@@ -303,6 +315,7 @@ pub fn[Msg, R] ViewBuilder::make(tag : String) -> ViewBuilder[Msg, R] {
     key_opt: None,
     ref_opt: None,
     attrs: [],
+    dyn_attrs: [],
     props: [],
     events: [],
     phantom: None,
@@ -323,6 +336,24 @@ pub fn[Msg, R] ViewBuilder::attr(
     }
   }
   self.attrs.push((name, value))
+  self
+}
+
+///|
+/// Bind a reactive fine-grained attribute evaluated inside a `render_effect` on `UiDom`
+/// (bypassing full VDOM re-renders) and evaluated once during SSR and `TestHost` renders.
+pub fn[Msg, R] ViewBuilder::dyn_attr(
+  self : ViewBuilder[Msg, R],
+  name : String,
+  compute : () -> String,
+) -> ViewBuilder[Msg, R] {
+  for i, pair in self.dyn_attrs {
+    if pair.0 == name {
+      self.dyn_attrs[i] = (name, compute)
+      return self
+    }
+  }
+  self.dyn_attrs.push((name, compute))
   self
 }
 
@@ -551,6 +582,7 @@ pub fn[Msg, R] ViewBuilder::to_node(
       key=self.key_opt,
       ref_name=self.ref_opt,
       attrs=self.attrs,
+      dyn_attrs=self.dyn_attrs,
       props=self.props,
       events=self.events,
       children=[],
@@ -571,6 +603,7 @@ pub fn[Msg, R] ViewBuilder::text_child(
       key=self.key_opt,
       ref_name=self.ref_opt,
       attrs=self.attrs,
+      dyn_attrs=self.dyn_attrs,
       props=self.props,
       events=self.events,
       children=[Text(content)],
@@ -591,6 +624,7 @@ pub fn[Msg, R] ViewBuilder::dyn_text_child(
       key=self.key_opt,
       ref_name=self.ref_opt,
       attrs=self.attrs,
+      dyn_attrs=self.dyn_attrs,
       props=self.props,
       events=self.events,
       children=[DynText(compute)],
@@ -615,6 +649,7 @@ pub fn[Msg, R] ViewBuilder::children(
       key=self.key_opt,
       ref_name=self.ref_opt,
       attrs=self.attrs,
+      dyn_attrs=self.dyn_attrs,
       props=self.props,
       events=self.events,
       children=out,
@@ -709,6 +744,16 @@ pub fn[Props, T] ViewCtx::read_signal(
 ) -> T {
   ignore(self)
   sig.get()
+}
+
+///|
+/// Read a read-only reactive source (`ReadSignal[T]`) during rendering.
+pub fn[Props, T] ViewCtx::read(
+  self : ViewCtx[Props],
+  source : ReadSignal[T],
+) -> T {
+  ignore(self)
+  source.get()
 }
 
 ///|

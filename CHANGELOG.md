@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 — 2026-11-30
+
+- **Breaking**:
+  - Replaced internal duplicate signal graph in `Ui/signal.mbt` with `opraying/reactive@0.1.0` (`pub using @Reactive`), exposing `ReadSignal`, `LazyMemo`, `PathStore`/`PathNode`/`PathStep`/`PathVal`, `ContextKey`, `Owner::{park, unpark, is_parked}`, `NodeInfo`, `Stats`, `Kind`, `reconcile_keyed`, and `longest_increasing_subsequence`.
+  - Extended `VNode::Element` and `RenderedNode::RElement` with `dyn_attrs~ : Array[(String, () -> String)]` and added `RenderedNode::RDynText(() -> String)`.
+- **Added**:
+  - `ViewBuilder::dyn_attr` and `ViewCtx::read(ReadSignal[T])` for fine-grained reactive attributes and read-only signal views.
+  - Per-node `dyn_owner : @Reactive.Owner?` on `UiDom` `LiveElemState` and `LiveTextState`, binding `FDynText` and `dyn_attrs` directly to `@Reactive.Graph::render_effect` for O(1) DOM updates (including zero-write SSR hydration) without full VDOM re-renders, with deterministic disposal on node replacement/unmount.
+  - Per-component `@Reactive.Owner` roots in `MountedTree::mount`, `mount_comp_instance`, and `mount_emit_instance`: `keep_alive` parks offscreen child owners (`Owner::park()`), revives them on re-entry (`Owner::unpark()`), and `keep_alive_where` / unmount cleanly disposes owners and reclaims graph slots.
+
 ## 0.2.0 — 2026-11-30
 
 - **Added**:

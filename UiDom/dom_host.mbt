@@ -76,11 +76,13 @@ pub fn[Model, Msg] MountedDomRoot::dispose(
 ///|
 priv enum FlatVNode {
   FText(String)
+  FDynText(() -> String)
   FElement(
     tag~ : String,
     key~ : String?,
     ref_name~ : String?,
     attrs~ : Array[(String, String)],
+    dyn_attrs~ : Array[(String, () -> String)],
     props~ : Array[(String, @Ui.PropValue)],
     events~ : Array[(String, @Ui.PreventDefault, (@Ui.DomEventPayload) -> Unit)],
     children~ : Array[FlatVNode],
@@ -96,6 +98,7 @@ priv struct LiveElemState {
   props : Map[String, @Ui.PropValue]
   subs : Array[@JsRuntime.Subscription]
   mut escape_cb : ((@Ui.DomEventPayload) -> Unit)?
+  mut dyn_owner : @Reactive.Owner?
   mut children : Array[LiveDom]
 }
 
@@ -103,6 +106,7 @@ priv struct LiveElemState {
 priv struct LiveTextState {
   node : @Dom.Node
   mut text : String
+  mut dyn_owner : @Reactive.Owner?
 }
 
 ///|
@@ -117,6 +121,35 @@ fn live_dom_node(live : LiveDom) -> @Dom.Node {
     LText(ts) => ts.node
     LElement(es) => es.el.as_node()
   }
+}
+
+///|
+fn dispose_opt_owner(owner : @Reactive.Owner?) -> Unit {
+  match owner {
+    Some(o) => o.dispose()
+    None => ()
+  }
+}
+
+///|
+fn bind_dyn_text(
+  graph : @Reactive.Graph,
+  ts : LiveTextState,
+  compute : () -> String,
+) -> Unit {
+  dispose_opt_owner(ts.dyn_owner)
+  let (owner, _) = graph.root(fn() {
+    ignore(
+      graph.render_effect(fn() {
+        let next = compute()
+        if ts.text != next {
+          ts.text = next
+          ts.node.set_text_content(next)
+        }
+      }),
+    )
+  })
+  ts.dyn_owner = Some(owner)
 }
 
 ///|
@@ -139,11 +172,21 @@ fn flatten_into(node : @Ui.RenderedNode, out : Array[FlatVNode]) -> Unit {
       }
       out.push(FText(s))
     }
+    RDynText(compute) => out.push(FDynText(compute))
     RFragment(items) =>
       for c in items {
         flatten_into(c, out)
       }
-    RElement(tag~, key~, ref_name~, attrs~, props~, events~, children~) => {
+    RElement(
+      tag~,
+      key~,
+      ref_name~,
+      attrs~,
+      dyn_attrs~,
+      props~,
+      events~,
+      children~,
+    ) => {
       let flat_children : Array[FlatVNode] = []
       for c in children {
         flatten_into(c, flat_children)
@@ -154,6 +197,7 @@ fn flatten_into(node : @Ui.RenderedNode, out : Array[FlatVNode]) -> Unit {
           key~,
           ref_name~,
           attrs~,
+          dyn_attrs~,
           props~,
           events~,
           children=flat_children,
@@ -245,14 +289,19 @@ fn show_popover_if_needed(
 ///|
 fn dispose_live(live : LiveDom, remove_from_parent : Bool) -> Unit {
   match live {
-    LText(ts) =>
+    LText(ts) => {
+      dispose_opt_owner(ts.dyn_owner)
+      ts.dyn_owner = None
       if remove_from_parent {
         match ts.node.parent_node() {
           Some(p) => ignore(p.remove_child(ts.node)) catch { _ => () }
           None => ()
         }
       }
+    }
     LElement(es) => {
+      dispose_opt_owner(es.dyn_owner)
+      es.dyn_owner = None
       for c in es.children {
         dispose_live(c, false)
       }
@@ -275,15 +324,19 @@ fn dispose_live(live : LiveDom, remove_from_parent : Bool) -> Unit {
 
 ///|
 fn sync_element_data(
+  graph : @Reactive.Graph,
   es : LiveElemState,
   ref_name : String?,
   attrs : Array[(String, String)],
+  dyn_attrs : Array[(String, () -> String)],
   props : Array[(String, @Ui.PropValue)],
   events : Array[(String, @Ui.PreventDefault, (@Ui.DomEventPayload) -> Unit)],
   refs : Map[String, @Dom.Element],
   open_popovers : Array[(@Dom.Element, (@Ui.DomEventPayload) -> Unit)],
   from_hydration : Bool,
 ) -> Unit {
+  dispose_opt_owner(es.dyn_owner)
+  es.dyn_owner = None
   match ref_name {
     Some(rname) => refs[rname] = es.el
     None => ()
@@ -293,9 +346,13 @@ fn sync_element_data(
   for pair in attrs {
     next_attrs[pair.0] = pair.1
   }
+  let dyn_names : Map[String, Bool] = Map([])
+  for pair in dyn_attrs {
+    dyn_names[pair.0] = true
+  }
   let removed_attrs : Array[String] = []
   for k, _ in es.attrs {
-    if !next_attrs.contains(k) {
+    if !next_attrs.contains(k) && !dyn_names.contains(k) {
       removed_attrs.push(k)
     }
   }
@@ -325,6 +382,36 @@ fn sync_element_data(
       }
       es.attrs[k] = v
     }
+  }
+  // 1b. Bind fine-grained reactive attributes via per-element render_effect owner.
+  if !dyn_attrs.is_empty() {
+    let (owner, _) = graph.root(fn() {
+      for pair in dyn_attrs {
+        let name = pair.0
+        let compute = pair.1
+        let el = es.el
+        let attrs_cache = es.attrs
+        ignore(
+          graph.render_effect(fn() {
+            let val = compute()
+            let changed = match attrs_cache.get(name) {
+              Some(prev_v) => prev_v != val
+              None => true
+            }
+            if changed {
+              let cur = el.get_attribute(name) catch { _ => None }
+              if cur != Some(val) {
+                el.set_attribute(name, val) catch {
+                  _ => ()
+                }
+              }
+              attrs_cache[name] = val
+            }
+          }),
+        )
+      }
+    })
+    es.dyn_owner = Some(owner)
   }
   // 2. Sync DOM properties carefully so <input> focus & selection are never lost.
   let el_any = es.el.as_any()
@@ -409,6 +496,7 @@ fn sync_element_data(
 
 ///|
 fn create_live_node(
+  graph : @Reactive.Graph,
   doc : @Dom.Document,
   fv : FlatVNode,
   in_svg : Bool,
@@ -420,9 +508,30 @@ fn create_live_node(
       let tn = doc.create_text_node(s) catch {
         err => abort("create_text_node failed: " + err.to_string())
       }
-      LText({ node: tn.as_node(), text: s, })
+      LText({ node: tn.as_node(), text: s, dyn_owner: None, })
     }
-    FElement(tag~, key~, ref_name~, attrs~, props~, events~, children~) => {
+    FDynText(compute) => {
+      let tn = doc.create_text_node("") catch {
+        err => abort("create_text_node failed: " + err.to_string())
+      }
+      let ts : LiveTextState = {
+        node: tn.as_node(),
+        text: "",
+        dyn_owner: None,
+      }
+      bind_dyn_text(graph, ts, compute)
+      LText(ts)
+    }
+    FElement(
+      tag~,
+      key~,
+      ref_name~,
+      attrs~,
+      dyn_attrs~,
+      props~,
+      events~,
+      children~,
+    ) => {
       let next_svg = in_svg || tag == "svg"
       let el = if next_svg {
         doc.create_element_ns(SVG_NS, tag) catch {
@@ -441,14 +550,16 @@ fn create_live_node(
         props: Map([]),
         subs: [],
         escape_cb: None,
+        dyn_owner: None,
         children: [],
       }
       sync_element_data(
-        es, ref_name, attrs, props, events, refs, open_popovers, false,
+        graph, es, ref_name, attrs, dyn_attrs, props, events, refs, open_popovers,
+        false,
       )
       let child_lives : Array[LiveDom] = Array(capacity=children.length())
       for c in children {
-        let cl = create_live_node(doc, c, next_svg, refs, open_popovers)
+        let cl = create_live_node(graph, doc, c, next_svg, refs, open_popovers)
         ignore(el.append_child(live_dom_node(cl))) catch {
           _ => ()
         }
@@ -475,6 +586,7 @@ fn sync_connected_popovers(nodes : ArrayView[LiveDom]) -> Unit {
 
 ///|
 fn patch_element(
+  graph : @Reactive.Graph,
   doc : @Dom.Document,
   es : LiveElemState,
   fv : FlatVNode,
@@ -483,12 +595,23 @@ fn patch_element(
   open_popovers : Array[(@Dom.Element, (@Ui.DomEventPayload) -> Unit)],
 ) -> Unit {
   match fv {
-    FElement(tag~, ref_name~, attrs~, props~, events~, children~, ..) => {
+    FElement(
+      tag~,
+      ref_name~,
+      attrs~,
+      dyn_attrs~,
+      props~,
+      events~,
+      children~,
+      ..
+    ) => {
       let next_svg = in_svg || tag == "svg"
       sync_element_data(
-        es, ref_name, attrs, props, events, refs, open_popovers, false,
+        graph, es, ref_name, attrs, dyn_attrs, props, events, refs, open_popovers,
+        false,
       )
       es.children = reconcile_children(
+        graph,
         doc,
         es.el.as_node(),
         es.children,
@@ -498,12 +621,13 @@ fn patch_element(
         open_popovers,
       )
     }
-    FText(_) => ()
+    FText(_) | FDynText(_) => ()
   }
 }
 
 ///|
 fn reconcile_children(
+  graph : @Reactive.Graph,
   doc : @Dom.Document,
   parent : @Dom.Node,
   prev : Array[LiveDom],
@@ -535,17 +659,17 @@ fn reconcile_children(
             match prev[pidx] {
               LElement(es) => {
                 used[pidx] = true
-                patch_element(doc, es, fv, in_svg, refs, open_popovers)
+                patch_element(graph, doc, es, fv, in_svg, refs, open_popovers)
                 next_live.push(LElement(es))
               }
               LText(_) =>
                 next_live.push(
-                  create_live_node(doc, fv, in_svg, refs, open_popovers),
+                  create_live_node(graph, doc, fv, in_svg, refs, open_popovers),
                 )
             }
           _ =>
             next_live.push(
-              create_live_node(doc, fv, in_svg, refs, open_popovers),
+              create_live_node(graph, doc, fv, in_svg, refs, open_popovers),
             )
         }
       }
@@ -554,22 +678,26 @@ fn reconcile_children(
           match prev[i] {
             LElement(es) if es.tag == tag && es.key is None => {
               used[i] = true
-              patch_element(doc, es, fv, in_svg, refs, open_popovers)
+              patch_element(graph, doc, es, fv, in_svg, refs, open_popovers)
               next_live.push(LElement(es))
             }
             _ =>
               next_live.push(
-                create_live_node(doc, fv, in_svg, refs, open_popovers),
+                create_live_node(graph, doc, fv, in_svg, refs, open_popovers),
               )
           }
         } else {
-          next_live.push(create_live_node(doc, fv, in_svg, refs, open_popovers))
+          next_live.push(
+            create_live_node(graph, doc, fv, in_svg, refs, open_popovers),
+          )
         }
       FText(s) =>
         if i < prev_len && !used[i] {
           match prev[i] {
             LText(ts) => {
               used[i] = true
+              dispose_opt_owner(ts.dyn_owner)
+              ts.dyn_owner = None
               if ts.text != s {
                 ts.text = s
                 ts.node.set_text_content(s)
@@ -578,11 +706,31 @@ fn reconcile_children(
             }
             LElement(_) =>
               next_live.push(
-                create_live_node(doc, fv, in_svg, refs, open_popovers),
+                create_live_node(graph, doc, fv, in_svg, refs, open_popovers),
               )
           }
         } else {
-          next_live.push(create_live_node(doc, fv, in_svg, refs, open_popovers))
+          next_live.push(
+            create_live_node(graph, doc, fv, in_svg, refs, open_popovers),
+          )
+        }
+      FDynText(compute) =>
+        if i < prev_len && !used[i] {
+          match prev[i] {
+            LText(ts) => {
+              used[i] = true
+              bind_dyn_text(graph, ts, compute)
+              next_live.push(LText(ts))
+            }
+            LElement(_) =>
+              next_live.push(
+                create_live_node(graph, doc, fv, in_svg, refs, open_popovers),
+              )
+          }
+        } else {
+          next_live.push(
+            create_live_node(graph, doc, fv, in_svg, refs, open_popovers),
+          )
         }
     }
   }
@@ -631,6 +779,7 @@ fn is_whitespace_text(n : @Dom.Node) -> Bool {
 
 ///|
 fn hydrate_children(
+  graph : @Reactive.Graph,
   doc : @Dom.Document,
   parent : @Dom.Node,
   expected : Array[FlatVNode],
@@ -642,7 +791,16 @@ fn hydrate_children(
   let mut cursor : @Dom.Node? = parent.first_child()
   for fv in expected {
     match fv {
-      FElement(tag~, key~, ref_name~, attrs~, props~, events~, children~) => {
+      FElement(
+        tag~,
+        key~,
+        ref_name~,
+        attrs~,
+        dyn_attrs~,
+        props~,
+        events~,
+        children~,
+      ) => {
         // Skip indentation/newline whitespace text nodes between SSR elements.
         while true {
           match cursor {
@@ -670,12 +828,15 @@ fn hydrate_children(
                 props: Map([]),
                 subs: [],
                 escape_cb: None,
+                dyn_owner: None,
                 children: [],
               }
               sync_element_data(
-                es, ref_name, attrs, props, events, refs, open_popovers, true,
+                graph, es, ref_name, attrs, dyn_attrs, props, events, refs, open_popovers,
+                true,
               )
               es.children = hydrate_children(
+                graph,
                 doc,
                 el.as_node(),
                 children,
@@ -693,7 +854,9 @@ fn hydrate_children(
         match adopted {
           Some(live) => result.push(live)
           None => {
-            let created = create_live_node(doc, fv, in_svg, refs, open_popovers)
+            let created = create_live_node(
+              graph, doc, fv, in_svg, refs, open_popovers,
+            )
             match cursor {
               Some(c) =>
                 ignore(parent.insert_before(live_dom_node(created), c)) catch {
@@ -716,14 +879,47 @@ fn hydrate_children(
             if cur != s {
               c.set_text_content(s)
             }
-            Some(LText({ node: c, text: s, }))
+            Some(LText({ node: c, text: s, dyn_owner: None, }))
           }
           _ => None
         }
         match adopted {
           Some(live) => result.push(live)
           None => {
-            let created = create_live_node(doc, fv, in_svg, refs, open_popovers)
+            let created = create_live_node(
+              graph, doc, fv, in_svg, refs, open_popovers,
+            )
+            match cursor {
+              Some(c) =>
+                ignore(parent.insert_before(live_dom_node(created), c)) catch {
+                  _ => ()
+                }
+              None =>
+                ignore(parent.append_child(live_dom_node(created))) catch {
+                  _ => ()
+                }
+            }
+            result.push(created)
+          }
+        }
+      }
+      FDynText(compute) => {
+        let adopted : LiveDom? = match cursor {
+          Some(c) if c.node_type() == 3 => {
+            cursor = c.next_sibling()
+            let cur = c.text_content().unwrap_or("")
+            let ts : LiveTextState = { node: c, text: cur, dyn_owner: None, }
+            bind_dyn_text(graph, ts, compute)
+            Some(LText(ts))
+          }
+          _ => None
+        }
+        match adopted {
+          Some(live) => result.push(live)
+          None => {
+            let created = create_live_node(
+              graph, doc, fv, in_svg, refs, open_popovers,
+            )
             match cursor {
               Some(c) =>
                 ignore(parent.insert_before(live_dom_node(created), c)) catch {
@@ -831,6 +1027,7 @@ pub fn[Props, Model, Msg] mount_in_element(
   let did_initial_mount = Ref(false)
   let flushing = Ref(false)
   let needs_reflush = Ref(false)
+  let graph = rt.graph()
   let tree = @Ui.MountedTree::mount(comp, props, rt)
   let flush_dom = () => {
     if flushing.val {
@@ -848,6 +1045,7 @@ pub fn[Props, Model, Msg] mount_in_element(
         let has_existing = container.first_child() is Some(_)
         if hydrate && has_existing {
           live_children.val = hydrate_children(
+            graph,
             doc,
             container.as_node(),
             flat,
@@ -867,6 +1065,7 @@ pub fn[Props, Model, Msg] mount_in_element(
             }
           }
           live_children.val = reconcile_children(
+            graph,
             doc,
             container.as_node(),
             [],
@@ -878,6 +1077,7 @@ pub fn[Props, Model, Msg] mount_in_element(
         }
       } else {
         live_children.val = reconcile_children(
+          graph,
           doc,
           container.as_node(),
           live_children.val,
