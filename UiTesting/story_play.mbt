@@ -295,7 +295,16 @@ pub fn[Props, Model, Msg, R] StoryCursor::expect_none(
 /// Mounted in-memory `TestHost` root handle (`native + js`).
 pub struct TestRoot[Model, Msg] {
   priv tree : @Ui.MountedTree[Model, Msg]
+  priv dirty : Ref[Bool]
   priv mut latest : @Ui.RenderedNode
+}
+
+///|
+fn[Model, Msg] TestRoot::ensure_fresh(self : TestRoot[Model, Msg]) -> Unit {
+  if self.dirty.val {
+    self.dirty.val = false
+    self.latest = self.tree.render()
+  }
 }
 
 ///|
@@ -307,9 +316,48 @@ pub fn[Props, Model, Msg] mount_test_root(
   hydrated_state? : Json,
 ) -> TestRoot[Model, Msg] {
   let rt = @Ui.RuntimeContext::new(initial_url~, hydrated_state?)
+  let dirty = Ref(false)
+  rt.set_on_dirty(() => dirty.val = true)
   let tree = @Ui.MountedTree::mount(comp, props, rt)
   let latest = tree.render()
-  { tree, latest, }
+  { tree, dirty, latest, }
+}
+
+///|
+/// Mount an isolated component scene with a pre-seeded `SharedSlot[S, InMsg]`.
+/// Returns `(root, shared_signal, sent_messages)` so tests can update shared state and assert upward `send_shared` calls.
+pub fn[Props, Model, Msg, S, InMsg] mount_scene(
+  comp : @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv],
+  props : Props,
+  slot : @Ui.SharedSlot[S, InMsg],
+  initial : S,
+  initial_url~ : String = "/",
+  hydrated_state? : Json,
+) -> (TestRoot[Model, Msg], @Ui.Signal[S], Array[InMsg]) {
+  let rt = @Ui.RuntimeContext::new(initial_url~, hydrated_state?)
+  let dirty = Ref(false)
+  rt.set_on_dirty(() => dirty.val = true)
+  let sent : Array[InMsg] = []
+  let sig = rt.provide_shared(slot, initial, on_message=fn(m) { sent.push(m) })
+  let tree = @Ui.MountedTree::mount(comp, props, rt)
+  let latest = tree.render()
+  dirty.val = false
+  ({ tree, dirty, latest, }, sig, sent)
+}
+
+///|
+/// Provide an additional `SharedSlot` on an already-mounted `TestRoot`, returning its live `Signal[S]` and captured upward messages.
+pub fn[Model, Msg, S, InMsg] TestRoot::provide_shared(
+  self : TestRoot[Model, Msg],
+  slot : @Ui.SharedSlot[S, InMsg],
+  initial : S,
+) -> (@Ui.Signal[S], Array[InMsg]) {
+  let sent : Array[InMsg] = []
+  let sig = self.tree
+    .runtime()
+    .provide_shared(slot, initial, on_message=fn(m) { sent.push(m) })
+  self.dirty.val = true
+  (sig, sent)
 }
 
 ///|
@@ -323,17 +371,20 @@ pub async fn[Model, Msg] TestRoot::settle(
   // Allow newly rendered children's queries/init commands to settle too.
   self.tree.settle(budget~)
   self.latest = self.tree.render()
+  self.dirty.val = false
 }
 
 ///|
 /// Read the concatenated visible text of the mounted tree.
 pub fn[Model, Msg] TestRoot::text(self : TestRoot[Model, Msg]) -> String {
+  self.ensure_fresh()
   rendered_text(self.latest)
 }
 
 ///|
 /// Read the serialized HTML5 snapshot of the mounted tree.
 pub fn[Model, Msg] TestRoot::html(self : TestRoot[Model, Msg]) -> String {
+  self.ensure_fresh()
   @UiHtml.render_node_to_html(self.latest)
 }
 
@@ -351,6 +402,7 @@ pub fn[Model, Msg] TestRoot::send(
 ) -> Unit {
   self.tree.send(msg)
   self.latest = self.tree.render()
+  self.dirty.val = false
 }
 
 ///|
@@ -361,6 +413,7 @@ pub fn[Model, Msg] TestRoot::fire_payload(
   event : String,
   payload : @Ui.DomEventPayload,
 ) -> Unit {
+  self.ensure_fresh()
   match find_matching_element(self.latest, loc) {
     Some(RElement(events~, ..)) => {
       for ev in events {
@@ -369,6 +422,7 @@ pub fn[Model, Msg] TestRoot::fire_payload(
         }
       }
       self.latest = self.tree.render()
+      self.dirty.val = false
     }
     _ => abort("TestRoot::fire: no element matched locator")
   }
@@ -393,6 +447,16 @@ pub fn[Model, Msg] TestRoot::fire_value(
   value : String,
 ) -> Unit {
   self.fire_payload(loc, event, @Ui.DomEventPayload::make(value~))
+}
+
+///|
+/// Dispatch a `"keydown"` event with `key` (e.g. `"ArrowRight"`, `"Escape"`, `"Enter"`) on `loc`.
+pub fn[Model, Msg] TestRoot::press_key(
+  self : TestRoot[Model, Msg],
+  loc : Locator,
+  key : String,
+) -> Unit {
+  self.fire_payload(loc, "keydown", @Ui.DomEventPayload::make(key~))
 }
 
 ///|

@@ -16,6 +16,7 @@ Invariants live in [`AGENTS.md`](AGENTS.md).
 | `./scripts/ui-build.sh check [Pkg ...]` | Run ONE `moon check --deny-warn --target native` and ONE `moon check --deny-warn --target js`. |
 | `./scripts/ui-build.sh test [args...]` | Run `moon test` on both `native` and `js`. |
 | `./scripts/ui-build.sh build <path>` / `run <path>` | `moon build` / `moon run` (`MOON_TARGET=native\|js`). |
+| `./scripts/ui-build.sh browser-e2e` | Run Real Headless Chromium E2E (native SSR binary + zero-bundler JS client). |
 | `./scripts/ui-build.sh pack [--generate] [--check]` | Stage consumer tarball `_release/ui-<version>.tar.gz`. |
 | `./scripts/ui-build.sh publish-check` | Tree invariants, 0-warning dual-target check, and `.moonignore` archive check. |
 | `./scripts/ui-build.sh fmt` / `fmt-check` | Format / check MoonBit sources via `moonfmt`. |
@@ -29,5 +30,6 @@ Invariants live in [`AGENTS.md`](AGENTS.md).
 | **R5** | Tree, fmt, publish check | `./scripts/check-tree.sh` and `./scripts/ui-build.sh publish-check` |
 | **R6** | Full CI gate, once | `./scripts/ci.sh` |
 | **R7** | Consumer tarball & workspace smoke | `./scripts/ui-build.sh pack --check` and `./scripts/test-sdk-consumer.sh` |
+| **R8** | Real Headless Chromium E2E | `./scripts/ui-build.sh browser-e2e` |
 | **R14** | Force generate hook | `./scripts/ui-build.sh generate --force` |
 | **R15** | Targeted generate hook | `./scripts/ui-build.sh generate <Pkg>` |

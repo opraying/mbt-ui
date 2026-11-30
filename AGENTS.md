@@ -1,18 +1,19 @@
 # ui (`mbt-ui`)
 
-Pure-MoonBit UI framework (`opraying/ui`, `0.1.0`): zero-FFI `native+js` core kernel + `opraying/js` Web DOM host (`supported_targets = "js"`).
+Pure-MoonBit UI framework (`opraying/ui`, `0.2.0`): zero-FFI `native+js` core kernel + `opraying/js` Web DOM host (`supported_targets = "js"`).
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `Ui/` | Core pure-MoonBit UI kernel (`supported_targets = "native+js"`, zero FFI): `Signal`/`Graph`, `SlotKey`/`Dyn`, `Layer`/`NoEnv`/`Provided`, `Codec`, `AsyncResult`, `PubSub`, `ViewBuilder`/`ViewNode`/`ViewCtx`, `CmdDef`/`CmdService`, `QueryKey`/`BoundQuery`/`QuerySlot`, `SubItem`, `UiComp`/`UiEmitComp`/`MountedTree`, `TypedRoutes`, `FormValidator`, `Head`. |
-| `UiHtml/` | HTML5 component/element builders, `html_focus`/`html_blur`/`html_measure`, streaming SSR `render_to_html` & JSON/`"~query"` dehydration (`native+js`). |
-| `UiKit/` | `kit_button`, `kit_input`, 13 headless ARIA parts helpers, `TypeaheadState`, `virtual_list_window` (`native+js`). |
-| `UiTesting/` | Synchronous `StoryCursor` and in-memory `TestRoot` + semantic `Locator`s (`native+js`). |
-| `UiDom/` | Browser DOM host (`mount_in_element`, `mount_by_id`, `hydrate_by_id`, `hydrate_or_mount_by_id`, `BrowserRouter`) over `opraying/js@0.2.0` (`supported_targets = "js"`). |
-| `examples/` | Runnable sample apps (`examples/hello`, `examples/tasks`). |
-| `scripts/` | `ui-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh`. |
+| `Ui/` | Core pure-MoonBit UI kernel (`supported_targets = "native+js"`, zero FFI): `Signal`/`Graph`, `SlotKey`/`Dyn`, `SharedSlot`/`SharedBinding`/`send_shared`, `Layer`/`NoEnv`/`Provided`, `Codec`, `AsyncResult`, `PubSub`, `ViewBuilder`/`ViewNode`/`ViewCtx` (`keep_alive`/`keep_alive_where`), `CmdDef`/`CmdService`, `QueryKey`/`BoundQuery`/`QuerySlot`, `SubItem`, `UiComp`/`UiEmitComp`/`MountedTree` (`props_eq`, full-tree `models[path]` dehydration), `TypedRoutes`, `FormValidator`, `Head`. |
+| `UiHtml/` | HTML5/SVG/table component & element builders, `html_focus`/`html_blur`/`html_measure` (`parse_rect_wire`), safe pure-MoonBit CommonMark renderer (`markdown_to_view`, `markdown_is_allowed_url`), and streaming SSR `render_to_html` + JSON/`"~query"` dehydration (`native+js`). |
+| `UiKit/` | `kit_button`, `kit_input`, `roving_next_index`, 16 headless ARIA parts helpers (including keyboard-navigated tabs/radio/select, top-layer `kit_dialog`, `kit_alert_dialog`, `kit_menu`, `kit_combobox`), `TypeaheadState`, `virtual_list_window` (`native+js`). |
+| `UiTesting/` | Synchronous `StoryCursor` and in-memory `TestRoot` (`mount_test_root`, `mount_scene`, `press_key`, `provide_shared`) + semantic `Locator`s (`native+js`). |
+| `UiDevTools/` | Pure-MoonBit structural JSON diff (`diff_json`, `DiffKind`, `DiffEntry`) and `Inspector` over `MountedTree` (`native+js`). |
+| `UiDom/` | Browser DOM host (`mount_in_element`, `mount_by_id`, `hydrate_by_id`, `hydrate_or_mount_by_id`) with in-place keyed reconciliation, zero-destroy SSR hydration, SVG namespace support, focus-safe `<input>` patching, top-layer `<dialog popover="manual">` + `Escape` routing, real `get_bounding_client_rect` measurement, and same-origin `<a>` `BrowserRouter` interception over `opraying/js@0.2.0` (`supported_targets = "js"`). |
+| `examples/` | Runnable sample apps (`examples/hello`, `examples/tasks/{app,main,ssr,client}`). |
+| `scripts/` | `ui-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `test-browser-e2e.sh`, `new-app.sh`, `api-snapshot.sh`. |
 
 ## Invariants
 
@@ -33,6 +34,7 @@ Pure-MoonBit UI framework (`opraying/ui`, `0.1.0`): zero-FFI `native+js` core ke
 | R5 | Tree, formatting, and packaging checks | `./scripts/check-tree.sh`, `./scripts/ui-build.sh fmt-check`, `./scripts/ui-build.sh publish-check` | skipping `--check` |
 | R6 | Full CI gate (**once** at end) | `./scripts/ci.sh` | running `ci.sh` per save |
 | R7 | Consumer SDK tarball & standalone smoke | `./scripts/ui-build.sh pack --check` and `./scripts/test-sdk-consumer.sh` | packing without `--check` |
+| R8 | Real Headless Chromium E2E | `./scripts/ui-build.sh browser-e2e` | skipping browser verification after `UiDom`/`UiKit` edits |
 | R14 | Force generate hook | `./scripts/ui-build.sh generate --force` | `rm -rf _build` |
 | R15 | Targeted generate hook | `./scripts/ui-build.sh generate <Pkg>` | ad-hoc scripts |
 

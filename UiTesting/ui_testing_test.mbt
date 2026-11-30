@@ -73,3 +73,49 @@ async test "TestRoot mounts, fires locator events, and settles cleanly on native
   assert_true(root.log_count() >= 2)
   root.dispose()
 }
+
+///|
+test "mount_scene tests SharedSlot readers and press_key drives keyboard handlers" {
+  let theme_slot : @Ui.SharedSlot[String, String] = @Ui.SharedSlot::make(
+    "scene/theme",
+    default="light",
+  )
+  let comp : @Ui.UiComp[Unit, String, String, @Ui.NoEnv] = @UiHtml.html_component(
+    "SceneCard",
+    init=fn(ctx) { ctx.set("all") },
+    update=fn(ctx, msg) {
+      if msg == "toggle" {
+        ctx.set(ctx.model()).run_one(@Ui.send_shared(theme_slot, "flip"))
+      } else {
+        ctx.set(msg)
+      }
+    },
+    view=fn(h, active) {
+      let theme = h.read_shared(theme_slot)
+      @UiHtml.html_div(h).children([
+        @UiHtml.html_span(h).text_child("theme=\{theme}|tab=\{active}"),
+        @UiHtml.html_button(h)
+        .attr("data-testid", "flip")
+        .on_click("toggle")
+        .text_child("Flip"),
+        @UiHtml.html_button(h)
+        .attr("data-testid", "keybox")
+        .on_key_down(
+          fn(k) { if k == "ArrowRight" { Some("done") } else { None } },
+          prevent_default=true,
+        )
+        .text_child("Tab"),
+      ])
+    },
+  )
+  let (root, sig, sent) = @UiTesting.mount_scene(comp, (), theme_slot, "solar")
+  assert_true(root.text().contains("theme=solar|tab=all"))
+  ignore(sig.set("midnight"))
+  assert_true(root.text().contains("theme=midnight|tab=all"))
+  root.fire(@UiTesting.locator_test_id("flip"), "click")
+  assert_eq(sent, ["flip"])
+  root.press_key(@UiTesting.locator_test_id("keybox"), "ArrowRight")
+  assert_eq(root.model(), "done")
+  assert_true(root.text().contains("theme=midnight|tab=done"))
+  root.dispose()
+}

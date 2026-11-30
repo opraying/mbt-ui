@@ -13,7 +13,7 @@ suberror TestApiErr {
 
 ///|
 test "opraying/ui scaffold version" {
-  assert_eq(@Ui.version(), "0.1.0")
+  assert_eq(@Ui.version(), "0.2.0")
 }
 
 ///|
@@ -180,4 +180,200 @@ async test "MountedTree runs async CmdService, invalidates BoundQuery, and recei
   assert_eq(fetches.val, 2)
   assert_eq(tree.model(), 2)
   tree.dispose()
+}
+
+///|
+fn extract_text(node : @Ui.RenderedNode) -> String {
+  match node {
+    REmpty => ""
+    RText(s) => s
+    RFragment(xs) => xs.map(extract_text).join("")
+    RElement(children~, ..) => children.map(extract_text).join("")
+  }
+}
+
+///|
+fn fire_first_button(node : @Ui.RenderedNode) -> Bool {
+  match node {
+    RElement(tag="button", events~, ..) => {
+      for ev in events {
+        if ev.0 == "click" {
+          (ev.2)(@Ui.DomEventPayload::make())
+          return true
+        }
+      }
+      false
+    }
+    RElement(children~, ..) => {
+      for c in children {
+        if fire_first_button(c) {
+          return true
+        }
+      }
+      false
+    }
+    RFragment(xs) => {
+      for c in xs {
+        if fire_first_button(c) {
+          return true
+        }
+      }
+      false
+    }
+    _ => false
+  }
+}
+
+///|
+test "SharedSlot propagates state down and sends messages up" {
+  let theme_slot : @Ui.SharedSlot[(String, Int32), String] = @Ui.SharedSlot::make(
+    "theme",
+    default=("default", 0),
+  )
+  let child : @Ui.UiComp[Unit, Unit, String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "ThemeReader",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, msg) {
+      ctx.set(()).run_one(@Ui.send_shared(theme_slot, msg))
+    },
+    view=fn(h, _) {
+      let name = h.read_shared_select(theme_slot, fn(p) { p.0 })
+      let rev = h.read_shared(theme_slot).1
+      h.el("button").on_click("switch-dark").text_child("\{name}:\{rev}")
+    },
+  )
+  // Unprovided reader falls back to default.
+  let standalone = @Ui.MountedTree::mount(child, (), @Ui.RuntimeContext::new())
+  assert_eq(extract_text(standalone.render()), "default:0")
+  standalone.dispose()
+  // Ancestor provider shares (theme, count) and handles upward InMsg.
+  let parent : @Ui.UiComp[Unit, (String, Int32), String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "ThemeProvider",
+    init=fn(ctx) { ctx.set(("light", 1)) },
+    update=fn(ctx, msg) {
+      let (t, n) = ctx.model()
+      if msg == "switch-dark" {
+        ctx.set(("dark", n + 1))
+      } else {
+        ctx.set((t, n + 1))
+      }
+    },
+    shares=[
+      theme_slot.bind(project=fn(m) { m }, on_message=fn(in_msg) {
+        Some(in_msg)
+      }),
+    ],
+    view=fn(h, _) { h.el("div").children([h.child(child, (), key="r1")]) },
+  )
+  let rt = @Ui.RuntimeContext::new()
+  let tree = @Ui.MountedTree::mount(parent, (), rt)
+  let rendered1 = tree.render()
+  assert_eq(extract_text(rendered1), "light:1")
+  assert_true(fire_first_button(rendered1))
+  assert_eq(tree.model(), ("dark", 2))
+  assert_eq(extract_text(tree.render()), "dark:2")
+  assert_true(rt.log_entries().length() >= 2)
+  tree.dispose()
+}
+
+///|
+test "keep_alive_where preserves alive keys and evicts closed keys" {
+  let tab_child : @Ui.UiComp[String, Int32, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
+    "TabCounter",
+    init=fn(ctx) { ctx.set(0) },
+    update=fn(ctx, _) { ctx.set(ctx.model() + 1) },
+    view=fn(h, count) {
+      h.el("button").on_click(()).text_child("\{h.props()}:\{count}")
+    },
+  )
+  let parent : @Ui.UiComp[Unit, (String, Array[String]), String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "TabsHost",
+    init=fn(ctx) { ctx.set(("a", ["a", "b"])) },
+    update=fn(ctx, msg) {
+      let (_, open) = ctx.model()
+      if msg == "close-a" {
+        ctx.set(("b", ["b"]))
+      } else if msg == "reopen-a" {
+        ctx.set(("a", ["a", "b"]))
+      } else {
+        ctx.set((msg, open))
+      }
+    },
+    view=fn(h, st) {
+      let (cur, open) = st
+      h.keep_alive_where(alive=k => open.contains(k), fn(kh) {
+        kh.child(tab_child, cur, key=cur)
+      })
+    },
+  )
+  let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
+  let r1 = tree.render()
+  assert_eq(extract_text(r1), "a:0")
+  assert_true(fire_first_button(r1))
+  assert_eq(extract_text(tree.render()), "a:1")
+  // Switch to tab b while a remains alive -> switching back preserves count 1.
+  tree.send("b")
+  assert_eq(extract_text(tree.render()), "b:0")
+  tree.send("a")
+  assert_eq(extract_text(tree.render()), "a:1")
+  // Close tab a -> a is evicted; reopening starts fresh at 0.
+  tree.send("close-a")
+  assert_eq(extract_text(tree.render()), "b:0")
+  tree.send("reopen-a")
+  assert_eq(extract_text(tree.render()), "a:0")
+  tree.dispose()
+}
+
+///|
+test "props_eq memoizes child render and nested models dehydrate/hydrate" {
+  let renders = Ref(0)
+  let leaf : @Ui.UiComp[String, Int32, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
+    "MemoLeaf",
+    init=fn(ctx) { ctx.set(10) },
+    update=fn(ctx, _) { ctx.set(ctx.model() + 1) },
+    props_eq=(a, b) => a == b,
+    model_codec=@Ui.Codec::json(),
+    view=fn(h, count) {
+      renders.val += 1
+      h.el("button").on_click(()).text_child("\{h.props()}:\{count}")
+    },
+  )
+  let root : @Ui.UiComp[Unit, (Int32, String), String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "MemoRoot",
+    init=fn(ctx) { ctx.set((0, "same")) },
+    update=fn(ctx, msg) {
+      let (n, label) = ctx.model()
+      if msg == "bump" {
+        ctx.set((n + 1, label))
+      } else {
+        ctx.set((n, msg))
+      }
+    },
+    model_codec=@Ui.Codec::json(),
+    view=fn(h, st) {
+      h.el("div").children([h.text("\{st.0}|"), h.child(leaf, st.1, key="k1")])
+    },
+  )
+  let tree1 = @Ui.MountedTree::mount(root, (), @Ui.RuntimeContext::new())
+  let r1 = tree1.render()
+  assert_eq(extract_text(r1), "0|same:10")
+  assert_eq(renders.val, 1)
+  // Parent state changes, child props unchanged -> MemoLeaf skips re-render!
+  tree1.send("bump")
+  assert_eq(extract_text(tree1.render()), "1|same:10")
+  assert_eq(renders.val, 1)
+  // Child updates its own model -> re-renders & increments to 11.
+  assert_true(fire_first_button(r1))
+  assert_eq(extract_text(tree1.render()), "1|same:11")
+  assert_eq(renders.val, 2)
+  // Export full-tree dehydrated state and hydrate into a fresh MountedTree!
+  let exported = tree1.export_state_json()
+  tree1.dispose()
+  let tree2 = @Ui.MountedTree::mount(
+    root,
+    (),
+    @Ui.RuntimeContext::new(hydrated_state=exported),
+  )
+  assert_eq(extract_text(tree2.render()), "1|same:11")
+  tree2.dispose()
 }

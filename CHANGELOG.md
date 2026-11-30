@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 — 2026-11-30
+
+- **Added**:
+  - `Ui`: `SharedSlot[S, InMsg]` (`SharedSlot::make`, `SharedSlot::bind`, `ViewCtx::read_shared`, `ViewCtx::read_shared_select`, `send_shared`, `RuntimeContext::provide_shared`), `ViewCtx::keep_alive_where` conditional eviction, `props_eq?` child render memoization, full-tree nested `models[path]` SSR dehydration/hydration (including `UiEmitComp`), and `RuntimeContext::log_entries`.
+  - `UiHtml`: Pure-MoonBit zero-XSS CommonMark renderer (`markdown_to_view`, `markdown_is_allowed_url`), `parse_rect_wire` for real `html_measure` `DOMRect` decoding, and table/code/blockquote/details/fieldset/SVG builders.
+  - `UiKit`: `roving_next_index` keyboard navigation across `kit_tabs`, `kit_radio_group`, and `kit_select`; `top_layer~` option on `kit_dialog`; plus headless ARIA `kit_alert_dialog`, `kit_menu`, and `kit_combobox`.
+  - `UiTesting`: `TestRoot::press_key`, `mount_scene`, and `TestRoot::provide_shared` with automatic dirty refresh.
+  - `UiDevTools` (new `native+js` zero-FFI package): deterministic structural JSON `diff_json` (`DiffKind`, `DiffEntry`) and `Inspector` over `MountedTree`.
+  - `examples/tasks/ssr` (`native+js` native binary SSR) + `examples/tasks/client` (`js` zero-bundler ES module client) and Real Headless Chromium E2E (`scripts/test-browser-e2e.sh`, wired into `ui-build.sh browser-e2e` and `ci.sh`).
+- **Fixed / Improved**:
+  - `UiDom`: Replaced destructive re-renders with an in-place keyed DOM reconciler + zero-destroy SSR hydration walker (preserving DOM node identity & `<input>` focus/selection across typing), SVG `create_element_ns`, top-layer `<dialog popover="manual">` `showPopover()`/`hidePopover()` + document-level `Escape` routing, real `get_bounding_client_rect()` `html_measure`, and same-origin `<a href>` click interception for `BrowserRouter`.
+  - `Ui`: Ordered `HostEffect` `router_push`/`router_replace` before `notify_url`, and flushed DOM commits before running post-commit `html_focus`/`html_blur`/`html_measure` host effects.
+
 ## 0.1.0 — 2026-11-30
 
 - **Added**:

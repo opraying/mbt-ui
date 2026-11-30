@@ -30,6 +30,8 @@ pub fn[Msg, R] router_push_cmd(String, on_done? : (String) -> Msg) -> IssuedCmd[
 
 pub fn[Msg, R] router_replace_cmd(String, on_done? : (String) -> Msg) -> IssuedCmd[Msg, R]
 
+pub fn[S, InMsg, Msg, R] send_shared(SharedSlot[S, InMsg], InMsg) -> IssuedCmd[Msg, R]
+
 pub fn version() -> String
 
 // Errors
@@ -102,6 +104,7 @@ pub enum CmdPayload[Msg] {
   InlineAsync(name~ : String, group_key~ : String, mode~ : CmdMode, run~ : async () -> Msg)
   ServiceCall(service_id~ : Int32, name~ : String, group_key~ : String, mode~ : CmdMode, args_dyn~ : Dyn, on_success~ : (Dyn) -> Msg?, on_failure~ : (Dyn) -> Msg?, invalidates~ : Array[QueryTarget], optimistic~ : Array[QueryPatch])
   HostEffect(kind~ : String, target~ : String, arg~ : String, on_done~ : (String) -> Msg?)
+  SharedSend(slot_id~ : Int32, slot_name~ : String, msg_dyn~ : Dyn)
 }
 
 pub struct CmdService[Args, A, E, R] {
@@ -413,10 +416,13 @@ pub struct RuntimeContext {
 pub fn RuntimeContext::current_url(Self) -> String
 pub async fn RuntimeContext::drain_async(Self, () -> Unit, budget? : Int32) -> Unit
 pub fn RuntimeContext::export_state_json(Self, @json.Json?) -> @json.Json
+pub fn RuntimeContext::export_state_json_with_models(Self, Map[String, @json.Json]) -> @json.Json
 pub fn RuntimeContext::graph(Self) -> Graph
 pub fn RuntimeContext::log_count(Self) -> Int32
+pub fn RuntimeContext::log_entries(Self) -> Array[MessageLogEntry]
 pub fn RuntimeContext::new(initial_url? : String, hydrated_state? : @json.Json) -> Self
 pub fn RuntimeContext::notify_url(Self, String) -> Unit
+pub fn[S, InMsg] RuntimeContext::provide_shared(Self, SharedSlot[S, InMsg], S, on_message? : (InMsg) -> Unit) -> Signal[S]
 pub fn RuntimeContext::register_entries(Self, ArrayView[LayerEntry]) -> Unit
 pub fn RuntimeContext::set_host_effect_handler(Self, (String, String, String) -> String) -> Unit
 pub fn RuntimeContext::set_on_dirty(Self, () -> Unit) -> Unit
@@ -425,6 +431,19 @@ pub(all) enum ServiceOutcome {
   Ok(Dyn)
   Err(Dyn)
 }
+
+pub struct SharedBinding[Model, Msg] {
+  // private fields
+}
+
+pub struct SharedSlot[S, InMsg] {
+  // private fields
+}
+pub fn[S, InMsg, Model, Msg] SharedSlot::bind(Self[S, InMsg], project~ : (Model) -> S, on_message? : (InMsg) -> Msg?) -> SharedBinding[Model, Msg]
+pub fn[S, InMsg] SharedSlot::default_value(Self[S, InMsg]) -> S
+pub fn[S : Eq, InMsg] SharedSlot::make(String, default~ : S) -> Self[S, InMsg]
+pub fn[S, InMsg] SharedSlot::make_with(String, default~ : S, same~ : (S, S) -> Bool) -> Self[S, InMsg]
+pub fn[S, InMsg] SharedSlot::name(Self[S, InMsg]) -> String
 
 pub struct Signal[T] {
   // private fields
@@ -476,7 +495,7 @@ pub fn[R, Msg, Env] TypedRoutes::subscription_opt(Self[R], (R?) -> Msg, key? : S
 pub struct UiComp[Props, Model, Msg, R] {
   // private fields
 }
-pub fn[Props, Model, Msg, R] UiComp::make(String, init~ : (InitCtx[Props, Model, Msg, R]) -> UpdateStep[Model, Msg, R], update~ : (UpdateCtx[Props, Model, Msg, R], Msg) -> UpdateStep[Model, Msg, R], view~ : (ViewCtx[Props], Model) -> ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]], queries? : ArrayView[CompQuery[Props, Model]], model_codec? : Codec[Model]) -> Self[Props, Model, Msg, R]
+pub fn[Props, Model, Msg, R] UiComp::make(String, init~ : (InitCtx[Props, Model, Msg, R]) -> UpdateStep[Model, Msg, R], update~ : (UpdateCtx[Props, Model, Msg, R], Msg) -> UpdateStep[Model, Msg, R], view~ : (ViewCtx[Props], Model) -> ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]], queries? : ArrayView[CompQuery[Props, Model]], shares? : ArrayView[SharedBinding[Model, Msg]], props_eq? : (Props, Props) -> Bool, model_codec? : Codec[Model]) -> Self[Props, Model, Msg, R]
 pub fn[Props, Model, Msg, R] UiComp::name(Self[Props, Model, Msg, R]) -> String
 pub fn[Props, Model, Msg, R] UiComp::provide(Self[Props, Model, Msg, R], Layer[R]) -> Self[Props, Model, Msg, NoEnv]
 pub fn[Props, Model, Msg, R, Args, A, E] UiComp::provide_query(Self[Props, Model, Msg, R], BoundQuery[Args, A, E]) -> Self[Props, Model, Msg, R]
@@ -487,7 +506,7 @@ pub fn[Props, Model, Msg, R] UiComp::run_view(Self[Props, Model, Msg, R], Props,
 pub struct UiEmitComp[Props, Model, Msg, Ev, R] {
   // private fields
 }
-pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(String, init~ : (EmitInitCtx[Props, Model, Msg, Ev, R]) -> EmitStep[Model, Msg, Ev, R], update~ : (EmitUpdateCtx[Props, Model, Msg, Ev, R], Msg) -> EmitStep[Model, Msg, Ev, R], view~ : (ViewCtx[Props], Model) -> ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]], queries? : ArrayView[CompQuery[Props, Model]], model_codec? : Codec[Model]) -> Self[Props, Model, Msg, Ev, R]
+pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(String, init~ : (EmitInitCtx[Props, Model, Msg, Ev, R]) -> EmitStep[Model, Msg, Ev, R], update~ : (EmitUpdateCtx[Props, Model, Msg, Ev, R], Msg) -> EmitStep[Model, Msg, Ev, R], view~ : (ViewCtx[Props], Model) -> ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]], queries? : ArrayView[CompQuery[Props, Model]], shares? : ArrayView[SharedBinding[Model, Msg]], props_eq? : (Props, Props) -> Bool, model_codec? : Codec[Model]) -> Self[Props, Model, Msg, Ev, R]
 pub fn[Props, Model, Msg, Ev, R] UiEmitComp::provide(Self[Props, Model, Msg, Ev, R], Layer[R]) -> Self[Props, Model, Msg, Ev, NoEnv]
 pub fn[Props, Model, Msg, Ev, R, Args, A, E] UiEmitComp::provide_query(Self[Props, Model, Msg, Ev, R], BoundQuery[Args, A, E]) -> Self[Props, Model, Msg, Ev, R]
 
@@ -569,9 +588,12 @@ pub fn[Props] ViewCtx::id(Self[Props], String, key? : String) -> String
 pub fn[Props, Args, A, R] ViewCtx::is_running(Self[Props], CmdDef[Args, A, R], group_key? : String) -> Bool
 pub fn[Props] ViewCtx::is_running_key(Self[Props], String, group_key? : String) -> Bool
 pub fn[Props, Msg, R] ViewCtx::keep_alive(Self[Props], (Self[Props]) -> ViewNode[Msg, R]) -> ViewNode[Msg, R]
+pub fn[Props, Msg, R] ViewCtx::keep_alive_where(Self[Props], alive~ : (String) -> Bool, (Self[Props]) -> ViewNode[Msg, R]) -> ViewNode[Msg, R]
 pub fn[Props] ViewCtx::make(Props) -> Self[Props]
 pub fn[Props] ViewCtx::props(Self[Props]) -> Props
 pub fn[Props] ViewCtx::read_query_dyn(Self[Props], String) -> Dyn?
+pub fn[Props, S, InMsg] ViewCtx::read_shared(Self[Props], SharedSlot[S, InMsg]) -> S
+pub fn[Props, S, InMsg, U : Eq] ViewCtx::read_shared_select(Self[Props], SharedSlot[S, InMsg], (S) -> U) -> U
 pub fn[Props, T] ViewCtx::read_signal(Self[Props], Signal[T]) -> T
 pub fn[Props, T, U : Eq] ViewCtx::select(Self[Props], Signal[T], (T) -> U) -> U
 pub fn[Props, Msg, R] ViewCtx::text(Self[Props], String) -> ViewNode[Msg, R]

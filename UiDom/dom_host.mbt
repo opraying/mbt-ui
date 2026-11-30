@@ -1,4 +1,7 @@
-/// - **Overlay**: raii-async — Browser DOM host (`mount_in_element`, `mount_by_id`, `hydrate_by_id`, `hydrate_or_mount_by_id`, `BrowserRouter`) over `opraying/js`.
+/// - **Overlay**: raii-async — Browser DOM host with in-place keyed reconciliation, zero-destroy SSR hydration, SVG namespaces, top-layer popovers, and router interception over `opraying/js`.
+
+///|
+const SVG_NS : String = "http://www.w3.org/2000/svg"
 
 ///|
 /// Typed error raised when mounting or hydrating a browser DOM container fails.
@@ -71,6 +74,103 @@ pub fn[Model, Msg] MountedDomRoot::dispose(
 }
 
 ///|
+priv enum FlatVNode {
+  FText(String)
+  FElement(
+    tag~ : String,
+    key~ : String?,
+    ref_name~ : String?,
+    attrs~ : Array[(String, String)],
+    props~ : Array[(String, @Ui.PropValue)],
+    events~ : Array[(String, @Ui.PreventDefault, (@Ui.DomEventPayload) -> Unit)],
+    children~ : Array[FlatVNode],
+  )
+}
+
+///|
+priv struct LiveElemState {
+  el : @Dom.Element
+  tag : String
+  key : String?
+  attrs : Map[String, String]
+  props : Map[String, @Ui.PropValue]
+  subs : Array[@JsRuntime.Subscription]
+  mut escape_cb : ((@Ui.DomEventPayload) -> Unit)?
+  mut children : Array[LiveDom]
+}
+
+///|
+priv struct LiveTextState {
+  node : @Dom.Node
+  mut text : String
+}
+
+///|
+priv enum LiveDom {
+  LText(LiveTextState)
+  LElement(LiveElemState)
+}
+
+///|
+fn live_dom_node(live : LiveDom) -> @Dom.Node {
+  match live {
+    LText(ts) => ts.node
+    LElement(es) => es.el.as_node()
+  }
+}
+
+///|
+fn flatten_into(node : @Ui.RenderedNode, out : Array[FlatVNode]) -> Unit {
+  match node {
+    REmpty => ()
+    RText(s) => {
+      if s == "" {
+        return
+      }
+      let n = out.length()
+      if n > 0 {
+        match out[n - 1] {
+          FText(prev) => {
+            out[n - 1] = FText(prev + s)
+            return
+          }
+          _ => ()
+        }
+      }
+      out.push(FText(s))
+    }
+    RFragment(items) =>
+      for c in items {
+        flatten_into(c, out)
+      }
+    RElement(tag~, key~, ref_name~, attrs~, props~, events~, children~) => {
+      let flat_children : Array[FlatVNode] = []
+      for c in children {
+        flatten_into(c, flat_children)
+      }
+      out.push(
+        FElement(
+          tag~,
+          key~,
+          ref_name~,
+          attrs~,
+          props~,
+          events~,
+          children=flat_children,
+        ),
+      )
+    }
+  }
+}
+
+///|
+fn flatten_root(node : @Ui.RenderedNode) -> Array[FlatVNode] {
+  let out : Array[FlatVNode] = []
+  flatten_into(node, out)
+  out
+}
+
+///|
 fn extract_event_payload(ev : @Event.Event) -> @Ui.DomEventPayload {
   let ev_any = @JsRuntime.any(ev)
   let key_any = ev_any.get_prop("key")
@@ -107,83 +207,577 @@ fn extract_event_payload(ev : @Event.Event) -> @Ui.DomEventPayload {
 }
 
 ///|
-fn clear_element_children(el : @Dom.Element) -> Unit {
-  while true {
-    match el.first_child() {
-      Some(child) => ignore(el.remove_child(child)) catch { _ => break }
-      None => break
+fn hide_popover_if_open(el : @Dom.Element) -> Unit {
+  let is_open = el.matches(":popover-open") catch { _ => false }
+  if is_open {
+    let el_any = el.as_any()
+    if !@JsRuntime.is_nullish(el_any.get_prop("hidePopover")) {
+      ignore(
+        el_any.call("hidePopover", FixedArray::make(0, @JsRuntime.undefined())),
+      )
     }
   }
 }
 
 ///|
-fn build_dom_node(
-  doc : @Dom.Document,
-  node : @Ui.RenderedNode,
-  parent : @Dom.Node,
-  subs : Array[@JsRuntime.Subscription],
-  refs : Map[String, @Dom.Element],
+fn show_popover_if_needed(
+  el : @Dom.Element,
+  attrs : Map[String, String],
 ) -> Unit {
-  match node {
-    REmpty => ()
-    RText(s) =>
-      try {
-        let tn = doc.create_text_node(s)
-        ignore(parent.append_child(tn.as_node()))
-      } catch {
-        _ => ()
+  if attrs.get("popover") == Some("manual") &&
+    attrs.get("data-state") == Some("open") {
+    let is_open = el.matches(":popover-open") catch { _ => false }
+    let has_open_attr = el.has_attribute("open") catch { _ => false }
+    if !is_open && !has_open_attr {
+      let el_any = el.as_any()
+      if !@JsRuntime.is_nullish(el_any.get_prop("showPopover")) {
+        ignore(
+          el_any.call(
+            "showPopover",
+            FixedArray::make(0, @JsRuntime.undefined()),
+          ),
+        )
       }
-    RFragment(items) =>
-      for c in items {
-        build_dom_node(doc, c, parent, subs, refs)
-      }
-    RElement(tag~, ref_name~, attrs~, props~, events~, children~, ..) =>
-      try {
-        let el = doc.create_element(tag)
-        match ref_name {
-          Some(rname) => refs[rname] = el
+    }
+  }
+}
+
+///|
+fn dispose_live(live : LiveDom, remove_from_parent : Bool) -> Unit {
+  match live {
+    LText(ts) =>
+      if remove_from_parent {
+        match ts.node.parent_node() {
+          Some(p) => ignore(p.remove_child(ts.node)) catch { _ => () }
           None => ()
         }
-        for pair in attrs {
-          el.set_attribute(pair.0, pair.1)
+      }
+    LElement(es) => {
+      for c in es.children {
+        dispose_live(c, false)
+      }
+      es.children = []
+      for s in es.subs {
+        s.cancel()
+      }
+      es.subs.clear()
+      es.escape_cb = None
+      hide_popover_if_open(es.el)
+      if remove_from_parent {
+        match es.el.parent_node() {
+          Some(p) => ignore(p.remove_child(es.el.as_node())) catch { _ => () }
+          None => ()
         }
-        let el_any = el.as_any()
-        for pair in props {
-          match pair.1 {
-            Str(s) => el_any.set_prop_safe(pair.0, @JsRuntime.any(s))
-            Bool(b) => el_any.set_prop_safe(pair.0, @JsRuntime.any(b))
-            Num(n) => el_any.set_prop_safe(pair.0, @JsRuntime.any(n))
+      }
+    }
+  }
+}
+
+///|
+fn sync_element_data(
+  es : LiveElemState,
+  ref_name : String?,
+  attrs : Array[(String, String)],
+  props : Array[(String, @Ui.PropValue)],
+  events : Array[(String, @Ui.PreventDefault, (@Ui.DomEventPayload) -> Unit)],
+  refs : Map[String, @Dom.Element],
+  open_popovers : Array[(@Dom.Element, (@Ui.DomEventPayload) -> Unit)],
+  from_hydration : Bool,
+) -> Unit {
+  match ref_name {
+    Some(rname) => refs[rname] = es.el
+    None => ()
+  }
+  // 1. Diff attributes (never clobber unchanged attributes).
+  let next_attrs : Map[String, String] = Map([])
+  for pair in attrs {
+    next_attrs[pair.0] = pair.1
+  }
+  let removed_attrs : Array[String] = []
+  for k, _ in es.attrs {
+    if !next_attrs.contains(k) {
+      removed_attrs.push(k)
+    }
+  }
+  for k in removed_attrs {
+    es.el.remove_attribute(k) catch {
+      _ => ()
+    }
+    es.attrs.remove(k)
+  }
+  for k, v in next_attrs {
+    let changed = match es.attrs.get(k) {
+      Some(prev_v) => prev_v != v
+      None => true
+    }
+    if changed {
+      if from_hydration {
+        let cur = es.el.get_attribute(k) catch { _ => None }
+        if cur != Some(v) {
+          es.el.set_attribute(k, v) catch {
+            _ => ()
           }
         }
-        let target = el.as_event_target()
-        for ev_entry in events {
-          let ev_name = ev_entry.0
-          let pd = ev_entry.1
-          let cb = ev_entry.2
-          let sub = target.on(ev_name, fn(raw_ev) {
-            if pd == Always {
-              raw_ev.prevent_default() catch {
-                _ => ()
-              }
-            }
-            let payload = extract_event_payload(raw_ev)
-            cb(payload)
-            if pd == WhenHandled && payload.is_default_prevented() {
-              raw_ev.prevent_default() catch {
-                _ => ()
-              }
-            }
-          })
-          subs.push(sub)
+      } else {
+        es.el.set_attribute(k, v) catch {
+          _ => ()
         }
-        for c in children {
-          build_dom_node(doc, c, el.as_node(), subs, refs)
-        }
-        ignore(parent.append_child(el.as_node()))
-      } catch {
-        _ => ()
       }
+      es.attrs[k] = v
+    }
   }
+  // 2. Sync DOM properties carefully so <input> focus & selection are never lost.
+  let el_any = es.el.as_any()
+  let next_props : Map[String, @Ui.PropValue] = Map([])
+  for pair in props {
+    next_props[pair.0] = pair.1
+    match pair.1 {
+      Str(s) =>
+        if pair.0 == "value" {
+          let cur_any = el_any.get_prop("value")
+          let cur_str = if @JsRuntime.is_nullish(cur_any) {
+            ""
+          } else {
+            cur_any.to_string()
+          }
+          if cur_str != s {
+            el_any.set_prop_safe("value", @JsRuntime.any(s))
+          }
+        } else if es.props.get(pair.0) != Some(pair.1) {
+          el_any.set_prop_safe(pair.0, @JsRuntime.any(s))
+        }
+      Bool(b) =>
+        if pair.0 == "checked" {
+          let cur_any = el_any.get_prop("checked")
+          let cur_b : Bool = if @JsRuntime.is_nullish(cur_any) {
+            false
+          } else {
+            cur_any.cast()
+          }
+          if cur_b != b {
+            el_any.set_prop_safe("checked", @JsRuntime.any(b))
+          }
+        } else if es.props.get(pair.0) != Some(pair.1) {
+          el_any.set_prop_safe(pair.0, @JsRuntime.any(b))
+        }
+      Num(n) =>
+        if es.props.get(pair.0) != Some(pair.1) {
+          el_any.set_prop_safe(pair.0, @JsRuntime.any(n))
+        }
+    }
+  }
+  es.props.clear()
+  for k, v in next_props {
+    es.props[k] = v
+  }
+  // 3. Rebind element-local event listeners cleanly.
+  for s in es.subs {
+    s.cancel()
+  }
+  es.subs.clear()
+  es.escape_cb = None
+  let target = es.el.as_event_target()
+  for ev_entry in events {
+    let ev_name = ev_entry.0
+    let pd = ev_entry.1
+    let cb = ev_entry.2
+    if ev_name == "keydown" && next_attrs.get("popover") == Some("manual") {
+      es.escape_cb = Some(cb)
+    }
+    let sub = target.on(ev_name, fn(raw_ev) {
+      if pd == Always {
+        raw_ev.prevent_default() catch {
+          _ => ()
+        }
+      }
+      let payload = extract_event_payload(raw_ev)
+      cb(payload)
+      if pd == WhenHandled && payload.is_default_prevented() {
+        raw_ev.prevent_default() catch {
+          _ => ()
+        }
+      }
+    })
+    es.subs.push(sub)
+  }
+  match es.escape_cb {
+    Some(cb) if next_attrs.get("data-state") == Some("open") =>
+      open_popovers.push((es.el, cb))
+    _ => ()
+  }
+}
+
+///|
+fn create_live_node(
+  doc : @Dom.Document,
+  fv : FlatVNode,
+  in_svg : Bool,
+  refs : Map[String, @Dom.Element],
+  open_popovers : Array[(@Dom.Element, (@Ui.DomEventPayload) -> Unit)],
+) -> LiveDom {
+  match fv {
+    FText(s) => {
+      let tn = doc.create_text_node(s) catch {
+        err => abort("create_text_node failed: " + err.to_string())
+      }
+      LText({ node: tn.as_node(), text: s, })
+    }
+    FElement(tag~, key~, ref_name~, attrs~, props~, events~, children~) => {
+      let next_svg = in_svg || tag == "svg"
+      let el = if next_svg {
+        doc.create_element_ns(SVG_NS, tag) catch {
+          err => abort("create_element_ns failed: " + err.to_string())
+        }
+      } else {
+        doc.create_element(tag) catch {
+          err => abort("create_element failed: " + err.to_string())
+        }
+      }
+      let es : LiveElemState = {
+        el,
+        tag,
+        key,
+        attrs: Map([]),
+        props: Map([]),
+        subs: [],
+        escape_cb: None,
+        children: [],
+      }
+      sync_element_data(
+        es, ref_name, attrs, props, events, refs, open_popovers, false,
+      )
+      let child_lives : Array[LiveDom] = Array(capacity=children.length())
+      for c in children {
+        let cl = create_live_node(doc, c, next_svg, refs, open_popovers)
+        ignore(el.append_child(live_dom_node(cl))) catch {
+          _ => ()
+        }
+        child_lives.push(cl)
+      }
+      es.children = child_lives
+      LElement(es)
+    }
+  }
+}
+
+///|
+fn sync_connected_popovers(nodes : ArrayView[LiveDom]) -> Unit {
+  for n in nodes {
+    match n {
+      LText(_) => ()
+      LElement(es) => {
+        show_popover_if_needed(es.el, es.attrs)
+        sync_connected_popovers(es.children)
+      }
+    }
+  }
+}
+
+///|
+fn patch_element(
+  doc : @Dom.Document,
+  es : LiveElemState,
+  fv : FlatVNode,
+  in_svg : Bool,
+  refs : Map[String, @Dom.Element],
+  open_popovers : Array[(@Dom.Element, (@Ui.DomEventPayload) -> Unit)],
+) -> Unit {
+  match fv {
+    FElement(tag~, ref_name~, attrs~, props~, events~, children~, ..) => {
+      let next_svg = in_svg || tag == "svg"
+      sync_element_data(
+        es, ref_name, attrs, props, events, refs, open_popovers, false,
+      )
+      es.children = reconcile_children(
+        doc,
+        es.el.as_node(),
+        es.children,
+        children,
+        next_svg,
+        refs,
+        open_popovers,
+      )
+    }
+    FText(_) => ()
+  }
+}
+
+///|
+fn reconcile_children(
+  doc : @Dom.Document,
+  parent : @Dom.Node,
+  prev : Array[LiveDom],
+  next : Array[FlatVNode],
+  in_svg : Bool,
+  refs : Map[String, @Dom.Element],
+  open_popovers : Array[(@Dom.Element, (@Ui.DomEventPayload) -> Unit)],
+) -> Array[LiveDom] {
+  let prev_len = prev.length()
+  let used : Array[Bool] = Array::make(prev_len, false)
+  let keyed_prev : Map[String, Int32] = Map([])
+  for i, p in prev {
+    match p {
+      LElement(es) =>
+        match es.key {
+          Some(k) => keyed_prev[es.tag + "\u{0}" + k] = i
+          None => ()
+        }
+      LText(_) => ()
+    }
+  }
+  let next_live : Array[LiveDom] = Array(capacity=next.length())
+  for i, fv in next {
+    match fv {
+      FElement(tag~, key=Some(k), ..) => {
+        let lookup = tag + "\u{0}" + k
+        match keyed_prev.get(lookup) {
+          Some(pidx) if !used[pidx] =>
+            match prev[pidx] {
+              LElement(es) => {
+                used[pidx] = true
+                patch_element(doc, es, fv, in_svg, refs, open_popovers)
+                next_live.push(LElement(es))
+              }
+              LText(_) =>
+                next_live.push(
+                  create_live_node(doc, fv, in_svg, refs, open_popovers),
+                )
+            }
+          _ =>
+            next_live.push(
+              create_live_node(doc, fv, in_svg, refs, open_popovers),
+            )
+        }
+      }
+      FElement(tag~, key=None, ..) =>
+        if i < prev_len && !used[i] {
+          match prev[i] {
+            LElement(es) if es.tag == tag && es.key is None => {
+              used[i] = true
+              patch_element(doc, es, fv, in_svg, refs, open_popovers)
+              next_live.push(LElement(es))
+            }
+            _ =>
+              next_live.push(
+                create_live_node(doc, fv, in_svg, refs, open_popovers),
+              )
+          }
+        } else {
+          next_live.push(create_live_node(doc, fv, in_svg, refs, open_popovers))
+        }
+      FText(s) =>
+        if i < prev_len && !used[i] {
+          match prev[i] {
+            LText(ts) => {
+              used[i] = true
+              if ts.text != s {
+                ts.text = s
+                ts.node.set_text_content(s)
+              }
+              next_live.push(LText(ts))
+            }
+            LElement(_) =>
+              next_live.push(
+                create_live_node(doc, fv, in_svg, refs, open_popovers),
+              )
+          }
+        } else {
+          next_live.push(create_live_node(doc, fv, in_svg, refs, open_popovers))
+        }
+    }
+  }
+  // Remove all unused old nodes first (cancelling listeners & hiding popovers).
+  for i, p in prev {
+    if !used[i] {
+      dispose_live(p, true)
+    }
+  }
+  // Sync DOM order backwards, never touching already-in-place nodes so focus is preserved.
+  let mut next_sib : @Dom.Node? = None
+  let mut j = next_live.length() - 1
+  while j >= 0 {
+    let dom_n = live_dom_node(next_live[j])
+    let already_in_place = match
+      (dom_n.parent_node(), dom_n.next_sibling(), next_sib) {
+      (Some(p), Some(actual_next), Some(expected_next)) =>
+        (p.is_same_node(parent) && actual_next.is_same_node(expected_next)) catch {
+          _ => false
+        }
+      (Some(p), None, None) => p.is_same_node(parent) catch { _ => false }
+      _ => false
+    }
+    if !already_in_place {
+      match next_sib {
+        Some(sib) => ignore(parent.insert_before(dom_n, sib)) catch { _ => () }
+        None => ignore(parent.append_child(dom_n)) catch { _ => () }
+      }
+    }
+    next_sib = Some(dom_n)
+    j -= 1
+  }
+  next_live
+}
+
+///|
+fn is_whitespace_text(n : @Dom.Node) -> Bool {
+  if n.node_type() != 3 {
+    return false
+  }
+  match n.text_content() {
+    Some(s) => s.trim().to_owned() == ""
+    None => true
+  }
+}
+
+///|
+fn hydrate_children(
+  doc : @Dom.Document,
+  parent : @Dom.Node,
+  expected : Array[FlatVNode],
+  in_svg : Bool,
+  refs : Map[String, @Dom.Element],
+  open_popovers : Array[(@Dom.Element, (@Ui.DomEventPayload) -> Unit)],
+) -> Array[LiveDom] {
+  let result : Array[LiveDom] = Array(capacity=expected.length())
+  let mut cursor : @Dom.Node? = parent.first_child()
+  for fv in expected {
+    match fv {
+      FElement(tag~, key~, ref_name~, attrs~, props~, events~, children~) => {
+        // Skip indentation/newline whitespace text nodes between SSR elements.
+        while true {
+          match cursor {
+            Some(c) if is_whitespace_text(c) => {
+              let next_c = c.next_sibling()
+              ignore(parent.remove_child(c)) catch {
+                _ => ()
+              }
+              cursor = next_c
+            }
+            _ => break
+          }
+        }
+        let next_svg = in_svg || tag == "svg"
+        let adopted : LiveDom? = match cursor {
+          Some(c) if c.node_type() == 1 => {
+            let el : @Dom.Element = c.as_any().cast()
+            if el.tag_name().to_lower() == tag.to_lower() {
+              cursor = c.next_sibling()
+              let es : LiveElemState = {
+                el,
+                tag,
+                key,
+                attrs: Map([]),
+                props: Map([]),
+                subs: [],
+                escape_cb: None,
+                children: [],
+              }
+              sync_element_data(
+                es, ref_name, attrs, props, events, refs, open_popovers, true,
+              )
+              es.children = hydrate_children(
+                doc,
+                el.as_node(),
+                children,
+                next_svg,
+                refs,
+                open_popovers,
+              )
+              Some(LElement(es))
+            } else {
+              None
+            }
+          }
+          _ => None
+        }
+        match adopted {
+          Some(live) => result.push(live)
+          None => {
+            let created = create_live_node(doc, fv, in_svg, refs, open_popovers)
+            match cursor {
+              Some(c) =>
+                ignore(parent.insert_before(live_dom_node(created), c)) catch {
+                  _ => ()
+                }
+              None =>
+                ignore(parent.append_child(live_dom_node(created))) catch {
+                  _ => ()
+                }
+            }
+            result.push(created)
+          }
+        }
+      }
+      FText(s) => {
+        let adopted : LiveDom? = match cursor {
+          Some(c) if c.node_type() == 3 => {
+            cursor = c.next_sibling()
+            let cur = c.text_content().unwrap_or("")
+            if cur != s {
+              c.set_text_content(s)
+            }
+            Some(LText({ node: c, text: s, }))
+          }
+          _ => None
+        }
+        match adopted {
+          Some(live) => result.push(live)
+          None => {
+            let created = create_live_node(doc, fv, in_svg, refs, open_popovers)
+            match cursor {
+              Some(c) =>
+                ignore(parent.insert_before(live_dom_node(created), c)) catch {
+                  _ => ()
+                }
+              None =>
+                ignore(parent.append_child(live_dom_node(created))) catch {
+                  _ => ()
+                }
+            }
+            result.push(created)
+          }
+        }
+      }
+    }
+  }
+  // Remove any trailing unexpected DOM nodes left in SSR container.
+  while true {
+    match cursor {
+      Some(extra) => {
+        let next_c = extra.next_sibling()
+        ignore(parent.remove_child(extra)) catch {
+          _ => ()
+        }
+        cursor = next_c
+      }
+      None => break
+    }
+  }
+  result
+}
+
+///|
+fn same_origin_router_path(href : String) -> String? {
+  if href == "" || href.has_prefix("#") {
+    return None
+  }
+  if href.has_prefix("/") && !href.has_prefix("//") {
+    return Some(href)
+  }
+  if href.has_prefix("http://") || href.has_prefix("https://") {
+    try {
+      let origin = @Window.location().origin()
+      if href == origin {
+        return Some("/")
+      }
+      if href.has_prefix(origin + "/") {
+        return Some(href[origin.length():].to_owned())
+      }
+    } catch {
+      _ => ()
+    }
+  }
+  None
 }
 
 ///|
@@ -217,29 +811,88 @@ pub fn current_browser_url() -> String {
 
 ///|
 /// Mount `comp` inside an existing `@Dom.Element`, optionally seeding SSR `hydrated_state`.
+/// When `hydrate` is `true` and `container` already contains SSR markup, existing DOM nodes are adopted in place.
 pub fn[Props, Model, Msg] mount_in_element(
   doc : @Dom.Document,
   container : @Dom.Element,
   comp : @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv],
   props : Props,
   hydrated_state? : Json,
+  hydrate~ : Bool = false,
+  intercept_links~ : Bool = true,
 ) -> MountedDomRoot[Model, Msg] {
   let rt = @Ui.RuntimeContext::new(
     initial_url=current_browser_url(),
     hydrated_state?,
   )
   let refs : Map[String, @Dom.Element] = Map([])
-  let active_subs : Array[@JsRuntime.Subscription] = []
+  let live_children : Ref[Array[LiveDom]] = Ref([])
+  let open_popovers : Array[(@Dom.Element, (@Ui.DomEventPayload) -> Unit)] = []
+  let did_initial_mount = Ref(false)
+  let flushing = Ref(false)
+  let needs_reflush = Ref(false)
   let tree = @Ui.MountedTree::mount(comp, props, rt)
   let flush_dom = () => {
-    for s in active_subs {
-      s.cancel()
+    if flushing.val {
+      needs_reflush.val = true
+      return
     }
-    active_subs.clear()
-    refs.clear()
-    clear_element_children(container)
-    let rendered = tree.render()
-    build_dom_node(doc, rendered, container.as_node(), active_subs, refs)
+    flushing.val = true
+    while true {
+      needs_reflush.val = false
+      refs.clear()
+      open_popovers.clear()
+      let flat = flatten_root(tree.render())
+      if !did_initial_mount.val {
+        did_initial_mount.val = true
+        let has_existing = container.first_child() is Some(_)
+        if hydrate && has_existing {
+          live_children.val = hydrate_children(
+            doc,
+            container.as_node(),
+            flat,
+            false,
+            refs,
+            open_popovers,
+          )
+        } else {
+          // Clear any fallback placeholder nodes on a fresh non-hydrated mount.
+          while true {
+            match container.first_child() {
+              Some(ch) =>
+                ignore(container.remove_child(ch)) catch {
+                  _ => break
+                }
+              None => break
+            }
+          }
+          live_children.val = reconcile_children(
+            doc,
+            container.as_node(),
+            [],
+            flat,
+            false,
+            refs,
+            open_popovers,
+          )
+        }
+      } else {
+        live_children.val = reconcile_children(
+          doc,
+          container.as_node(),
+          live_children.val,
+          flat,
+          false,
+          refs,
+          open_popovers,
+        )
+      }
+      sync_connected_popovers(live_children.val)
+      if !needs_reflush.val {
+        break
+      }
+    }
+    flushing.val = false
   }
   rt.set_host_effect_handler(fn(kind, target, arg) {
     match kind {
@@ -266,6 +919,17 @@ pub fn[Props, Model, Msg] mount_in_element(
             "true"
           }
           None => "false"
+        }
+      "html_measure" =>
+        match refs.get(target) {
+          Some(el) =>
+            try {
+              let r : @Geometry.DOMRect = el.get_bounding_client_rect()
+              "\{r.x()},\{r.y()},\{r.width()},\{r.height()}"
+            } catch {
+              _ => "none"
+            }
+          None => "none"
         }
       "router_push" =>
         try {
@@ -300,28 +964,155 @@ pub fn[Props, Model, Msg] mount_in_element(
       _ => ""
     }
   })
-  let popstate_sub : Ref[@JsRuntime.Subscription?] = Ref(None)
+  let extra_subs : Array[@JsRuntime.Subscription] = []
+  // 1. Browser History popstate listener.
   try {
     let win = @Window.window()
     let et : @Event.EventTarget = @JsRuntime.any(win).cast()
-    let sub = et.on("popstate", fn(_) { rt.notify_url(current_browser_url()) })
-    popstate_sub.val = Some(sub)
+    extra_subs.push(
+      et.on("popstate", fn(_) { rt.notify_url(current_browser_url()) }),
+    )
   } catch {
     _ => ()
+  }
+  // 2. Document-level Escape key routing for open top-layer popovers when focus is outside the dialog.
+  let doc_et : @Event.EventTarget = doc.as_any().cast()
+  extra_subs.push(
+    doc_et.on("keydown", fn(raw_ev) {
+      if open_popovers.is_empty() {
+        return
+      }
+      let payload = extract_event_payload(raw_ev)
+      if payload.key() != "Escape" {
+        return
+      }
+      let (top_el, cb) = open_popovers[open_popovers.length() - 1]
+      let already_inside = match raw_ev.target() {
+        Some(t) => {
+          let tn : @Dom.Node = @JsRuntime.any(t).cast()
+          top_el.contains(tn) catch {
+            _ => false
+          }
+        }
+        None => false
+      }
+      if !already_inside {
+        raw_ev.prevent_default() catch {
+          _ => ()
+        }
+        cb(payload)
+      }
+    }),
+  )
+  // 3. Same-origin <a href="..."> click interception for BrowserRouter.
+  if intercept_links {
+    extra_subs.push(
+      container
+      .as_event_target()
+      .on("click", fn(raw_ev) {
+        let ev_any = @JsRuntime.any(raw_ev)
+        let prevented : Bool = if @JsRuntime.is_nullish(
+            ev_any.get_prop("defaultPrevented"),
+          ) {
+          false
+        } else {
+          ev_any.get_prop("defaultPrevented").cast()
+        }
+        if prevented {
+          return
+        }
+        let btn_any = ev_any.get_prop("button")
+        let btn : Int32 = if @JsRuntime.is_nullish(btn_any) {
+          0
+        } else {
+          btn_any.cast()
+        }
+        if btn != 0 {
+          return
+        }
+        for mod_key in ["metaKey", "ctrlKey", "shiftKey", "altKey"] {
+          let m_any = ev_any.get_prop(mod_key)
+          if !@JsRuntime.is_nullish(m_any) {
+            let pressed : Bool = m_any.cast()
+            if pressed {
+              return
+            }
+          }
+        }
+        let target_el : @Dom.Element? = match raw_ev.target() {
+          Some(t) => {
+            let tn : @Dom.Node = @JsRuntime.any(t).cast()
+            if tn.node_type() == 1 {
+              Some(tn.as_any().cast())
+            } else {
+              match tn.parent_node() {
+                Some(pn) if pn.node_type() == 1 => Some(pn.as_any().cast())
+                _ => None
+              }
+            }
+          }
+          None => None
+        }
+        match target_el {
+          Some(el) => {
+            let anchor = el.closest("a[href]") catch { _ => None }
+            match anchor {
+              Some(a) => {
+                let has_download = a.has_attribute("download") catch {
+                  _ => false
+                }
+                let has_no_router = a.has_attribute("data-no-router") catch {
+                  _ => false
+                }
+                let target_attr = a.get_attribute("target") catch { _ => None }
+                if has_download ||
+                  has_no_router ||
+                  target_attr == Some("_blank") {
+                  return
+                }
+                let href = (a.get_attribute("href") catch { _ => None }).unwrap_or(
+                  "",
+                )
+                match same_origin_router_path(href) {
+                  Some(next_path) => {
+                    raw_ev.prevent_default() catch {
+                      _ => ()
+                    }
+                    @Window.history().push_state(
+                      @JsRuntime.undefined(),
+                      "",
+                      url=next_path,
+                    ) catch {
+                      _ => ()
+                    }
+                    rt.notify_url(next_path)
+                  }
+                  None => ()
+                }
+              }
+              None => ()
+            }
+          }
+          None => ()
+        }
+      }),
+    )
   }
   rt.set_on_dirty(flush_dom)
   flush_dom()
   {
     tree,
     dispose_all: () => {
-      match popstate_sub.val {
-        Some(s) => s.cancel()
-        None => ()
-      }
-      for s in active_subs {
+      for s in extra_subs {
         s.cancel()
       }
-      active_subs.clear()
+      extra_subs.clear()
+      for live in live_children.val {
+        dispose_live(live, true)
+      }
+      live_children.val = []
+      open_popovers.clear()
+      refs.clear()
       tree.dispose()
     },
   }
@@ -334,25 +1125,35 @@ pub fn[Props, Model, Msg] mount_by_id(
   id : String,
   comp : @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv],
   props : Props,
+  intercept_links~ : Bool = true,
 ) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError {
   let el = doc.get_element_by_id(id) catch {
     err => raise DomOperationFailed(err.to_string())
   }
   match el {
-    Some(container) => mount_in_element(doc, container, comp, props)
+    Some(container) =>
+      mount_in_element(
+        doc,
+        container,
+        comp,
+        props,
+        hydrate=false,
+        intercept_links~,
+      )
     None => raise ElementNotFound(id)
   }
 }
 
 ///|
-/// Hydrate `comp` into the DOM element with `id` using the SSR JSON payload in `script_id`
-/// (with zero client refetches for hydrated `"~query"` cache entries).
+/// Hydrate `comp` into the DOM element with `id` using the SSR JSON payload in `script_id`,
+/// adopting existing SSR DOM nodes in place with zero client refetches for hydrated `"~query"` entries.
 pub fn[Props, Model, Msg] hydrate_by_id(
   doc : @Dom.Document,
   id : String,
   comp : @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv],
   props : Props,
   script_id~ : String = @UiHtml.HYDRATION_SCRIPT_ID,
+  intercept_links~ : Bool = true,
 ) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError {
   let el = doc.get_element_by_id(id) catch {
     err => raise DomOperationFailed(err.to_string())
@@ -372,8 +1173,24 @@ pub fn[Props, Model, Msg] hydrate_by_id(
   let hydrated = decode_hydration_json(raw_json)
   match hydrated {
     Some(state) =>
-      mount_in_element(doc, container, comp, props, hydrated_state=state)
-    None => mount_in_element(doc, container, comp, props)
+      mount_in_element(
+        doc,
+        container,
+        comp,
+        props,
+        hydrated_state=state,
+        hydrate=true,
+        intercept_links~,
+      )
+    None =>
+      mount_in_element(
+        doc,
+        container,
+        comp,
+        props,
+        hydrate=true,
+        intercept_links~,
+      )
   }
 }
 
@@ -385,6 +1202,7 @@ pub fn[Props, Model, Msg] hydrate_or_mount_by_id(
   comp : @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv],
   props : Props,
   script_id~ : String = @UiHtml.HYDRATION_SCRIPT_ID,
+  intercept_links~ : Bool = true,
 ) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError {
-  hydrate_by_id(doc, id, comp, props, script_id~)
+  hydrate_by_id(doc, id, comp, props, script_id~, intercept_links~)
 }

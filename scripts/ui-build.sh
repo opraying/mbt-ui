@@ -39,6 +39,7 @@ Core commands:
                            Stage consumer SDK tarball under _release/.
 
 Quality commands:
+  browser-e2e              Run Real Headless Chromium E2E (native SSR + zero-bundler JS client).
   publish-check            Verify tree invariants, 0-warning check, and .moonignore archive.
   fmt                      Format tracked MoonBit sources via moonfmt.
   fmt-check                Verify MoonBit formatting without modifying files.
@@ -145,6 +146,9 @@ case "${cmd}" in
       exit 1
     fi
     echo "publish-check: ok ($(awk '/^[A-Za-z_.\/-]+$/{n++} END{print n+0}' <<<"${list}") files in the archive)"
+    ;;
+  browser-e2e)
+    ./scripts/test-browser-e2e.sh "$@"
     ;;
   pack)
     ./scripts/pack-sdk.sh "$@"

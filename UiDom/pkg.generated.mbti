@@ -13,13 +13,13 @@ pub fn current_browser_url() -> String
 
 pub fn decode_hydration_json(String?) -> @json.Json? raise UiHtmlMountError
 
-pub fn[Props, Model, Msg] hydrate_by_id(@Dom.Document, String, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, script_id? : String) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError
+pub fn[Props, Model, Msg] hydrate_by_id(@Dom.Document, String, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, script_id? : String, intercept_links? : Bool) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError
 
-pub fn[Props, Model, Msg] hydrate_or_mount_by_id(@Dom.Document, String, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, script_id? : String) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError
+pub fn[Props, Model, Msg] hydrate_or_mount_by_id(@Dom.Document, String, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, script_id? : String, intercept_links? : Bool) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError
 
-pub fn[Props, Model, Msg] mount_by_id(@Dom.Document, String, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError
+pub fn[Props, Model, Msg] mount_by_id(@Dom.Document, String, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, intercept_links? : Bool) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError
 
-pub fn[Props, Model, Msg] mount_in_element(@Dom.Document, @Dom.Element, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, hydrated_state? : @json.Json) -> MountedDomRoot[Model, Msg]
+pub fn[Props, Model, Msg] mount_in_element(@Dom.Document, @Dom.Element, @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, hydrated_state? : @json.Json, hydrate? : Bool, intercept_links? : Bool) -> MountedDomRoot[Model, Msg]
 
 // Errors
 #derive(Eq, @debug.Debug)

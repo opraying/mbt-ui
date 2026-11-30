@@ -153,10 +153,75 @@ pub fn[Props, Msg, R] kit_switch(
 }
 
 ///|
+/// Compute the next enabled index for roving keyboard focus (`ArrowRight`/`ArrowDown`/`ArrowLeft`/`ArrowUp`/`Home`/`End`).
+pub fn roving_next_index(
+  enabled : ArrayView[Bool],
+  current : Int32,
+  key : String,
+  loop_focus~ : Bool = true,
+) -> Int32? {
+  let n = enabled.length()
+  if n == 0 {
+    return None
+  }
+  match key {
+    "Home" => {
+      for i in 0..<n {
+        if enabled[i] {
+          return Some(i)
+        }
+      }
+      None
+    }
+    "End" => {
+      let mut i = n - 1
+      while i >= 0 {
+        if enabled[i] {
+          return Some(i)
+        }
+        i -= 1
+      }
+      None
+    }
+    "ArrowRight" | "ArrowDown" => {
+      let start = if current < 0 || current >= n { -1 } else { current }
+      for step in 1..<=n {
+        let raw = start + step
+        if raw >= n && !loop_focus {
+          return None
+        }
+        let idx = raw % n
+        if enabled[idx] {
+          return Some(idx)
+        }
+      }
+      None
+    }
+    "ArrowLeft" | "ArrowUp" => {
+      let start = if current < 0 || current >= n { n } else { current }
+      for step in 1..<=n {
+        let raw = start - step
+        if raw < 0 && !loop_focus {
+          return None
+        }
+        let idx = (raw % n + n) % n
+        if enabled[idx] {
+          return Some(idx)
+        }
+      }
+      None
+    }
+    _ => None
+  }
+}
+
+///|
 /// Headless parts handle for `kit_tabs`.
 pub struct TabsParts[Msg, R] {
   priv active : String?
   priv disabled_map : Map[String, Bool]
+  priv tab_keys : Array[String]
+  priv tab_enabled : Array[Bool]
   priv on_select : (String) -> Msg
   priv base_id : String
   priv phantom : R?
@@ -183,7 +248,7 @@ pub fn[Msg, R] TabsParts::list(
 }
 
 ///|
-/// Decorate an individual tab button with `role="tab"`, `aria-selected`, and click handler.
+/// Decorate an individual tab button with `role="tab"`, `aria-selected`, click, and arrow-key navigation.
 pub fn[Msg, R] TabsParts::tab(
   self : TabsParts[Msg, R],
   el : @Ui.ViewBuilder[Msg, R],
@@ -203,7 +268,28 @@ pub fn[Msg, R] TabsParts::tab(
   if disabled {
     b
   } else {
-    b.on_click((self.on_select)(key))
+    let mut cur_idx = -1
+    for i, k in self.tab_keys {
+      if k == key {
+        cur_idx = i
+        break
+      }
+    }
+    b
+    .on_click((self.on_select)(key))
+    .on_key_down(
+      fn(k) {
+        if k == "ArrowLeft" || k == "ArrowRight" || k == "Home" || k == "End" {
+          match roving_next_index(self.tab_enabled, cur_idx, k) {
+            Some(next_i) => Some((self.on_select)(self.tab_keys[next_i]))
+            None => None
+          }
+        } else {
+          None
+        }
+      },
+      prevent_default=true,
+    )
   }
 }
 
@@ -232,12 +318,18 @@ pub fn[Props, Msg, R] kit_tabs(
   view~ : (TabsParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
 ) -> @Ui.ViewNode[Msg, R] {
   let disabled_map : Map[String, Bool] = Map([])
+  let tab_keys : Array[String] = []
+  let tab_enabled : Array[Bool] = []
   for pair in tabs {
     disabled_map[pair.0] = pair.1
+    tab_keys.push(pair.0)
+    tab_enabled.push(!pair.1)
   }
   view({
     active: value,
     disabled_map,
+    tab_keys,
+    tab_enabled,
     on_select,
     base_id: h.id("tabs"),
     phantom: None,
@@ -249,6 +341,7 @@ pub fn[Props, Msg, R] kit_tabs(
 pub struct DialogParts[Msg, R] {
   priv open : Bool
   priv modal : Bool
+  priv top_layer : Bool
   priv on_open_change : (Bool) -> Msg
   priv base_id : String
   priv phantom : R?
@@ -277,11 +370,16 @@ pub fn[Msg, R] DialogParts::portal(
   if !self.open {
     return None
   }
-  Some(
+  let base = if self.top_layer {
     el
     .attr("popover", "manual")
-    .bool_attr("open", true)
-    .on_key_down(
+    .attr("data-state", "open")
+    .attr("tabindex", "-1")
+  } else {
+    el.bool_attr("open", true).attr("data-state", "open")
+  }
+  Some(
+    base.on_key_down(
       fn(k) {
         if k == "Escape" {
           Some((self.on_open_change)(false))
@@ -350,9 +448,17 @@ pub fn[Props, Msg, R] kit_dialog(
   open~ : Bool,
   on_open_change~ : (Bool) -> Msg,
   modal~ : Bool = true,
+  top_layer~ : Bool = false,
   view~ : (DialogParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
 ) -> @Ui.ViewNode[Msg, R] {
-  view({ open, modal, on_open_change, base_id: h.id("dialog"), phantom: None, })
+  view({
+    open,
+    modal,
+    top_layer,
+    on_open_change,
+    base_id: h.id("dialog"),
+    phantom: None,
+  })
 }
 
 ///|
@@ -464,6 +570,8 @@ pub fn[Props, Msg, R] kit_accordion_item(
 /// Headless parts handle for `kit_radio_group`.
 pub struct RadioGroupParts[Msg, R] {
   priv value : String?
+  priv item_keys : Array[String]
+  priv item_enabled : Array[Bool]
   priv on_change : (String) -> Msg
   priv phantom : R?
 }
@@ -479,7 +587,7 @@ pub fn[Msg, R] RadioGroupParts::root(
 }
 
 ///|
-/// Decorate a radio item with `role="radio"`, `aria-checked`, and selection click handler.
+/// Decorate a radio item with `role="radio"`, `aria-checked`, click, and arrow-key navigation.
 pub fn[Msg, R] RadioGroupParts::item(
   self : RadioGroupParts[Msg, R],
   el : @Ui.ViewBuilder[Msg, R],
@@ -496,7 +604,27 @@ pub fn[Msg, R] RadioGroupParts::item(
   if disabled {
     b
   } else {
-    b.on_click((self.on_change)(item_value))
+    let mut cur_idx = -1
+    for i, k in self.item_keys {
+      if k == item_value {
+        cur_idx = i
+        break
+      }
+    }
+    let clicked = b.on_click((self.on_change)(item_value))
+    if self.item_keys.is_empty() {
+      clicked
+    } else {
+      clicked.on_key_down(
+        fn(k) {
+          match roving_next_index(self.item_enabled, cur_idx, k) {
+            Some(next_i) => Some((self.on_change)(self.item_keys[next_i]))
+            None => None
+          }
+        },
+        prevent_default=true,
+      )
+    }
   }
 }
 
@@ -506,10 +634,21 @@ pub fn[Props, Msg, R] kit_radio_group(
   h : @Ui.ViewCtx[Props],
   value~ : String?,
   on_change~ : (String) -> Msg,
+  items? : ArrayView[(String, Bool)],
   view~ : (RadioGroupParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
 ) -> @Ui.ViewNode[Msg, R] {
   ignore(h)
-  view({ value, on_change, phantom: None, })
+  let item_keys : Array[String] = []
+  let item_enabled : Array[Bool] = []
+  match items {
+    Some(list) =>
+      for pair in list {
+        item_keys.push(pair.0)
+        item_enabled.push(!pair.1)
+      }
+    None => ()
+  }
+  view({ value, item_keys, item_enabled, on_change, phantom: None, })
 }
 
 ///|
@@ -628,6 +767,8 @@ pub fn[Props, Msg, R] kit_popover(
 pub struct SelectParts[Msg, R] {
   priv open : Bool
   priv value : String?
+  priv option_keys : Array[String]
+  priv option_enabled : Array[Bool]
   priv on_open_change : (Bool) -> Msg
   priv on_select : (String) -> Msg
   priv base_id : String
@@ -635,18 +776,46 @@ pub struct SelectParts[Msg, R] {
 }
 
 ///|
-/// Decorate the select trigger button (`role="combobox"`).
+/// Decorate the select trigger button (`role="combobox"`) with click and arrow-key navigation.
 pub fn[Msg, R] SelectParts::trigger(
   self : SelectParts[Msg, R],
   el : @Ui.ViewBuilder[Msg, R],
 ) -> @Ui.ViewBuilder[Msg, R] {
   let _ = self.phantom
+  let mut cur_idx = -1
+  match self.value {
+    Some(v) =>
+      for i, k in self.option_keys {
+        if k == v {
+          cur_idx = i
+          break
+        }
+      }
+    None => ()
+  }
   el
   .attr("type", "button")
   .attr("role", "combobox")
   .attr("aria-expanded", if self.open { "true" } else { "false" })
   .attr("aria-controls", self.base_id + "-listbox")
   .on_click((self.on_open_change)(!self.open))
+  .on_key_down(
+    fn(k) {
+      if k == "Escape" && self.open {
+        Some((self.on_open_change)(false))
+      } else if !self.open && (k == "ArrowDown" || k == "ArrowUp") {
+        Some((self.on_open_change)(true))
+      } else if self.open && !self.option_keys.is_empty() {
+        match roving_next_index(self.option_enabled, cur_idx, k) {
+          Some(next_i) => Some((self.on_select)(self.option_keys[next_i]))
+          None => None
+        }
+      } else {
+        None
+      }
+    },
+    prevent_default=true,
+  )
 }
 
 ///|
@@ -683,11 +852,24 @@ pub fn[Props, Msg, R] kit_select(
   value~ : String?,
   on_open_change~ : (Bool) -> Msg,
   on_select~ : (String) -> Msg,
+  options? : ArrayView[(String, Bool)],
   view~ : (SelectParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
 ) -> @Ui.ViewNode[Msg, R] {
+  let option_keys : Array[String] = []
+  let option_enabled : Array[Bool] = []
+  match options {
+    Some(list) =>
+      for pair in list {
+        option_keys.push(pair.0)
+        option_enabled.push(!pair.1)
+      }
+    None => ()
+  }
   view({
     open,
     value,
+    option_keys,
+    option_enabled,
     on_open_change,
     on_select,
     base_id: h.id("select"),
@@ -896,4 +1078,421 @@ pub fn virtual_list_window(
     offset_top: start.to_double() * item_height,
     total_height: count.to_double() * item_height,
   }
+}
+
+///|
+/// Headless parts handle for `kit_alert_dialog` (`role="alertdialog"`).
+pub struct AlertDialogParts[Msg, R] {
+  priv open : Bool
+  priv top_layer : Bool
+  priv on_open_change : (Bool) -> Msg
+  priv base_id : String
+  priv phantom : R?
+}
+
+///|
+/// Decorate the trigger button opening the alert dialog.
+pub fn[Msg, R] AlertDialogParts::trigger(
+  self : AlertDialogParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  let _ = self.phantom
+  el
+  .attr("type", "button")
+  .attr("aria-haspopup", "dialog")
+  .attr("aria-expanded", if self.open { "true" } else { "false" })
+  .on_click((self.on_open_change)(true))
+}
+
+///|
+/// Conditionally decorate the `<dialog>` portal wrapper when `open == true`.
+pub fn[Msg, R] AlertDialogParts::portal(
+  self : AlertDialogParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R]? {
+  if !self.open {
+    return None
+  }
+  let base = if self.top_layer {
+    el
+    .attr("popover", "manual")
+    .attr("data-state", "open")
+    .attr("tabindex", "-1")
+  } else {
+    el.bool_attr("open", true).attr("data-state", "open")
+  }
+  Some(
+    base.on_key_down(
+      fn(k) {
+        if k == "Escape" {
+          Some((self.on_open_change)(false))
+        } else {
+          None
+        }
+      },
+      prevent_default=true,
+    ),
+  )
+}
+
+///|
+/// Decorate the alert dialog backdrop overlay.
+pub fn[Msg, R] AlertDialogParts::backdrop(
+  self : AlertDialogParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  let _ = self.open
+  el.attr("data-alert-dialog-backdrop", "")
+}
+
+///|
+/// Decorate the alert dialog popup surface with `role="alertdialog"` and `aria-modal="true"`.
+pub fn[Msg, R] AlertDialogParts::popup(
+  self : AlertDialogParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  el
+  .attr("role", "alertdialog")
+  .attr("aria-modal", "true")
+  .attr("aria-labelledby", self.base_id + "-title")
+  .attr("aria-describedby", self.base_id + "-desc")
+}
+
+///|
+/// Decorate the alert dialog title heading.
+pub fn[Msg, R] AlertDialogParts::title(
+  self : AlertDialogParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  el.id(self.base_id + "-title")
+}
+
+///|
+/// Decorate the alert dialog description element.
+pub fn[Msg, R] AlertDialogParts::description(
+  self : AlertDialogParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  el.id(self.base_id + "-desc")
+}
+
+///|
+/// Decorate the cancel button that dismisses the alert dialog.
+pub fn[Msg, R] AlertDialogParts::cancel(
+  self : AlertDialogParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  el.attr("type", "button").on_click((self.on_open_change)(false))
+}
+
+///|
+/// Decorate the destructive/confirm action button inside the alert dialog.
+pub fn[Msg, R] AlertDialogParts::action(
+  self : AlertDialogParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+  on_confirm : Msg,
+) -> @Ui.ViewBuilder[Msg, R] {
+  let _ = self.base_id
+  el.attr("type", "button").on_click(on_confirm)
+}
+
+///|
+/// Render a headless accessible alert dialog (`kit_alert_dialog`).
+pub fn[Props, Msg, R] kit_alert_dialog(
+  h : @Ui.ViewCtx[Props],
+  open~ : Bool,
+  on_open_change~ : (Bool) -> Msg,
+  top_layer~ : Bool = false,
+  view~ : (AlertDialogParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
+) -> @Ui.ViewNode[Msg, R] {
+  view({
+    open,
+    top_layer,
+    on_open_change,
+    base_id: h.id("alertdialog"),
+    phantom: None,
+  })
+}
+
+///|
+/// Headless parts handle for `kit_menu` (`role="menu"` / `role="menuitem"`).
+pub struct MenuParts[Msg, R] {
+  priv open : Bool
+  priv item_keys : Array[String]
+  priv item_enabled : Array[Bool]
+  priv active_index : Int32
+  priv on_open_change : (Bool) -> Msg
+  priv on_active_change : (Int32) -> Msg
+  priv on_select : (String) -> Msg
+  priv base_id : String
+  priv phantom : R?
+}
+
+///|
+/// Decorate the menu trigger button (`aria-haspopup="menu"`, `aria-expanded`).
+pub fn[Msg, R] MenuParts::trigger(
+  self : MenuParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  let _ = self.phantom
+  el
+  .attr("type", "button")
+  .attr("aria-haspopup", "menu")
+  .attr("aria-expanded", if self.open { "true" } else { "false" })
+  .attr("aria-controls", self.base_id + "-menu")
+  .on_click((self.on_open_change)(!self.open))
+  .on_key_down(
+    fn(k) {
+      if k == "ArrowDown" && !self.open {
+        Some((self.on_open_change)(true))
+      } else if k == "Escape" && self.open {
+        Some((self.on_open_change)(false))
+      } else {
+        None
+      }
+    },
+    prevent_default=true,
+  )
+}
+
+///|
+/// Conditionally decorate the menu container (`role="menu"`) when open.
+pub fn[Msg, R] MenuParts::content(
+  self : MenuParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R]? {
+  if !self.open {
+    return None
+  }
+  Some(
+    el
+    .id(self.base_id + "-menu")
+    .attr("role", "menu")
+    .on_key_down(
+      fn(k) {
+        if k == "Escape" {
+          Some((self.on_open_change)(false))
+        } else if k == "Enter" || k == " " {
+          if self.active_index >= 0 &&
+            self.active_index < self.item_keys.length() &&
+            self.item_enabled[self.active_index] {
+            Some((self.on_select)(self.item_keys[self.active_index]))
+          } else {
+            None
+          }
+        } else {
+          match roving_next_index(self.item_enabled, self.active_index, k) {
+            Some(next_i) => Some((self.on_active_change)(next_i))
+            None => None
+          }
+        }
+      },
+      prevent_default=true,
+    ),
+  )
+}
+
+///|
+/// Decorate an individual menu item (`role="menuitem"`).
+pub fn[Msg, R] MenuParts::item(
+  self : MenuParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+  key : String,
+) -> @Ui.ViewBuilder[Msg, R] {
+  let mut idx = -1
+  let mut disabled = false
+  for i, k in self.item_keys {
+    if k == key {
+      idx = i
+      disabled = !self.item_enabled[i]
+      break
+    }
+  }
+  let active = idx >= 0 && idx == self.active_index
+  let b = el
+    .attr("type", "button")
+    .attr("role", "menuitem")
+    .attr("tabindex", if active { "0" } else { "-1" })
+    .attr("data-highlighted", if active { "true" } else { "false" })
+    .bool_attr("disabled", disabled)
+  if disabled {
+    b
+  } else {
+    b.on_click((self.on_select)(key))
+  }
+}
+
+///|
+/// Render a headless accessible menu (`kit_menu`).
+pub fn[Props, Msg, R] kit_menu(
+  h : @Ui.ViewCtx[Props],
+  open~ : Bool,
+  items~ : ArrayView[(String, Bool)],
+  active_index~ : Int32 = 0,
+  on_open_change~ : (Bool) -> Msg,
+  on_active_change~ : (Int32) -> Msg,
+  on_select~ : (String) -> Msg,
+  view~ : (MenuParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
+) -> @Ui.ViewNode[Msg, R] {
+  let item_keys : Array[String] = []
+  let item_enabled : Array[Bool] = []
+  for pair in items {
+    item_keys.push(pair.0)
+    item_enabled.push(!pair.1)
+  }
+  view({
+    open,
+    item_keys,
+    item_enabled,
+    active_index,
+    on_open_change,
+    on_active_change,
+    on_select,
+    base_id: h.id("menu"),
+    phantom: None,
+  })
+}
+
+///|
+/// Headless parts handle for `kit_combobox` (`role="combobox"` + `role="listbox"`).
+pub struct ComboboxParts[Msg, R] {
+  priv open : Bool
+  priv value : String
+  priv option_keys : Array[String]
+  priv option_enabled : Array[Bool]
+  priv active_index : Int32
+  priv on_input : (String) -> Msg
+  priv on_open_change : (Bool) -> Msg
+  priv on_active_change : (Int32) -> Msg
+  priv on_select : (String) -> Msg
+  priv base_id : String
+  priv phantom : R?
+}
+
+///|
+/// Decorate the combobox text `<input>` with ARIA combobox attributes and keyboard navigation.
+pub fn[Msg, R] ComboboxParts::input(
+  self : ComboboxParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  let _ = self.phantom
+  let base = el
+    .attr("role", "combobox")
+    .attr("aria-autocomplete", "list")
+    .attr("aria-expanded", if self.open { "true" } else { "false" })
+    .attr("aria-controls", self.base_id + "-listbox")
+    .prop_str("value", self.value)
+    .on_input(self.on_input)
+    .on_key_down(
+      fn(k) {
+        if k == "Escape" && self.open {
+          Some((self.on_open_change)(false))
+        } else if k == "Enter" &&
+          self.open &&
+          self.active_index >= 0 &&
+          self.active_index < self.option_keys.length() &&
+          self.option_enabled[self.active_index] {
+          Some((self.on_select)(self.option_keys[self.active_index]))
+        } else if k == "ArrowDown" || k == "ArrowUp" {
+          if !self.open {
+            Some((self.on_open_change)(true))
+          } else {
+            match roving_next_index(self.option_enabled, self.active_index, k) {
+              Some(next_i) => Some((self.on_active_change)(next_i))
+              None => None
+            }
+          }
+        } else {
+          None
+        }
+      },
+      prevent_default=true,
+    )
+  if self.open &&
+    self.active_index >= 0 &&
+    self.active_index < self.option_keys.length() {
+    base.attr(
+      "aria-activedescendant",
+      self.base_id + "-opt-" + self.active_index.to_string(),
+    )
+  } else {
+    base
+  }
+}
+
+///|
+/// Conditionally decorate the combobox `role="listbox"` popup when open.
+pub fn[Msg, R] ComboboxParts::listbox(
+  self : ComboboxParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R]? {
+  if !self.open {
+    return None
+  }
+  Some(el.id(self.base_id + "-listbox").attr("role", "listbox"))
+}
+
+///|
+/// Decorate an option element (`role="option"`) inside `kit_combobox`.
+pub fn[Msg, R] ComboboxParts::option(
+  self : ComboboxParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+  option_value : String,
+) -> @Ui.ViewBuilder[Msg, R] {
+  let mut idx = -1
+  let mut disabled = false
+  for i, k in self.option_keys {
+    if k == option_value {
+      idx = i
+      disabled = !self.option_enabled[i]
+      break
+    }
+  }
+  let active = idx >= 0 && idx == self.active_index
+  let b = el
+    .id(self.base_id + "-opt-" + idx.to_string())
+    .attr("role", "option")
+    .attr("aria-selected", if active { "true" } else { "false" })
+    .attr("data-highlighted", if active { "true" } else { "false" })
+    .bool_attr("aria-disabled", disabled)
+  if disabled {
+    b
+  } else {
+    b.on_click((self.on_select)(option_value))
+  }
+}
+
+///|
+/// Render a headless accessible combobox (`kit_combobox`).
+pub fn[Props, Msg, R] kit_combobox(
+  h : @Ui.ViewCtx[Props],
+  open~ : Bool,
+  value~ : String,
+  options~ : ArrayView[(String, Bool)],
+  active_index~ : Int32 = -1,
+  on_input~ : (String) -> Msg,
+  on_open_change~ : (Bool) -> Msg,
+  on_active_change~ : (Int32) -> Msg,
+  on_select~ : (String) -> Msg,
+  view~ : (ComboboxParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
+) -> @Ui.ViewNode[Msg, R] {
+  let option_keys : Array[String] = []
+  let option_enabled : Array[Bool] = []
+  for pair in options {
+    option_keys.push(pair.0)
+    option_enabled.push(!pair.1)
+  }
+  view({
+    open,
+    value,
+    option_keys,
+    option_enabled,
+    active_index,
+    on_input,
+    on_open_change,
+    on_active_change,
+    on_select,
+    base_id: h.id("combobox"),
+    phantom: None,
+  })
 }

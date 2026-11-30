@@ -29,6 +29,8 @@ const ALL_REPOS = [
   "mbt-agent",
   "mbt-effect-ui",
   "mbt-ui",
+  "mbt-reactive",
+  "mbt-concurrent",
   "mbt-playwright",
 ]
 
@@ -88,6 +90,8 @@ const RAW_HANDLE_RE = {
   "mbt-agent": /@ffi\.Js\b/,
   "mbt-effect-ui": /@ffi\.Js\b/,
   "mbt-ui": /@(?:JsRuntime\.)?Any\b|@ffi\.Js\b/,
+  "mbt-reactive": /@ffi\.Js\b/,
+  "mbt-concurrent": /@(?:JsRuntime\.)?Any\b|@ffi\.Js\b/,
   "mbt-playwright": /@ffi\.Js\b/,
 }
 

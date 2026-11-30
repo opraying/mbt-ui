@@ -1,0 +1,42 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ui/UiDevTools"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "opraying/ui/Ui",
+}
+
+// Values
+pub fn diff_json(@json.Json, @json.Json) -> Array[DiffEntry]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct DiffEntry {
+  // private fields
+}
+pub fn DiffEntry::kind(Self) -> DiffKind
+pub fn DiffEntry::path(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DiffKind {
+  Added(@json.Json)
+  Removed(@json.Json)
+  Changed(@json.Json, @json.Json)
+}
+pub impl Show for DiffKind
+
+pub struct Inspector[Model, Msg] {
+  // private fields
+}
+pub fn[Model, Msg] Inspector::attach(@Ui.MountedTree[Model, Msg]) -> Self[Model, Msg]
+pub fn[Model, Msg] Inspector::diff_since(Self[Model, Msg], @json.Json) -> Array[DiffEntry]
+pub fn[Model, Msg] Inspector::log_count(Self[Model, Msg]) -> Int32
+pub fn[Model, Msg] Inspector::log_entries(Self[Model, Msg]) -> Array[@Ui.MessageLogEntry]
+pub fn[Model, Msg] Inspector::snapshot_json(Self[Model, Msg]) -> @json.Json
+
+// Type aliases
+
+// Traits

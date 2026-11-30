@@ -11,23 +11,29 @@ pub fn[Props, Msg, R] kit_accordion(@Ui.ViewCtx[Props], view~ : (AccordionParts[
 
 pub fn[Props, Msg, R] kit_accordion_item(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, disabled? : Bool, view~ : (CollapsibleParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
+pub fn[Props, Msg, R] kit_alert_dialog(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, top_layer? : Bool, view~ : (AlertDialogParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
 pub fn[Props, Msg, R] kit_button(@Ui.ViewCtx[Props], on_press? : Msg, disabled? : Bool, focusable_when_disabled? : Bool, button_type? : String, element? : @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] kit_checkbox(@Ui.ViewCtx[Props], checked~ : Bool, on_toggle~ : (Bool) -> Msg, disabled? : Bool, view~ : (CheckboxParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] kit_collapsible(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, disabled? : Bool, view~ : (CollapsibleParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
-pub fn[Props, Msg, R] kit_dialog(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, modal? : Bool, view~ : (DialogParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+pub fn[Props, Msg, R] kit_combobox(@Ui.ViewCtx[Props], open~ : Bool, value~ : String, options~ : ArrayView[(String, Bool)], active_index? : Int32, on_input~ : (String) -> Msg, on_open_change~ : (Bool) -> Msg, on_active_change~ : (Int32) -> Msg, on_select~ : (String) -> Msg, view~ : (ComboboxParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn[Props, Msg, R] kit_dialog(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, modal? : Bool, top_layer? : Bool, view~ : (DialogParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] kit_input(@Ui.ViewCtx[Props], value~ : String, on_update? : (String) -> Msg, disabled? : Bool, element? : @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub fn[Props, Msg, R] kit_menu(@Ui.ViewCtx[Props], open~ : Bool, items~ : ArrayView[(String, Bool)], active_index? : Int32, on_open_change~ : (Bool) -> Msg, on_active_change~ : (Int32) -> Msg, on_select~ : (String) -> Msg, view~ : (MenuParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] kit_popover(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, view~ : (PopoverParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] kit_progress(@Ui.ViewCtx[Props], value~ : Double?, min? : Double, max? : Double, view~ : (ProgressParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
-pub fn[Props, Msg, R] kit_radio_group(@Ui.ViewCtx[Props], value~ : String?, on_change~ : (String) -> Msg, view~ : (RadioGroupParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+pub fn[Props, Msg, R] kit_radio_group(@Ui.ViewCtx[Props], value~ : String?, on_change~ : (String) -> Msg, items? : ArrayView[(String, Bool)], view~ : (RadioGroupParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
-pub fn[Props, Msg, R] kit_select(@Ui.ViewCtx[Props], open~ : Bool, value~ : String?, on_open_change~ : (Bool) -> Msg, on_select~ : (String) -> Msg, view~ : (SelectParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+pub fn[Props, Msg, R] kit_select(@Ui.ViewCtx[Props], open~ : Bool, value~ : String?, on_open_change~ : (Bool) -> Msg, on_select~ : (String) -> Msg, options? : ArrayView[(String, Bool)], view~ : (SelectParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] kit_slider(@Ui.ViewCtx[Props], value~ : Double, on_change~ : (Double) -> Msg, min? : Double, max? : Double, step? : Double, view~ : (SliderParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
@@ -36,6 +42,8 @@ pub fn[Props, Msg, R] kit_switch(@Ui.ViewCtx[Props], checked~ : Bool, on_toggle~
 pub fn[Props, Msg, R] kit_tabs(@Ui.ViewCtx[Props], value~ : String?, tabs~ : ArrayView[(String, Bool)], on_select~ : (String) -> Msg, view~ : (TabsParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] kit_tooltip(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, view~ : (TooltipParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn roving_next_index(ArrayView[Bool], Int32, String, loop_focus? : Bool) -> Int32?
 
 pub fn virtual_list_window(count~ : Int32, item_height~ : Double, scroll_top~ : Double, viewport_height~ : Double, overscan? : Int32) -> VirtualWindow
 
@@ -46,6 +54,18 @@ pub struct AccordionParts[Msg, R] {
   // private fields
 }
 pub fn[Msg, R] AccordionParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct AlertDialogParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] AlertDialogParts::action(Self[Msg, R], @Ui.ViewBuilder[Msg, R], Msg) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] AlertDialogParts::backdrop(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] AlertDialogParts::cancel(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] AlertDialogParts::description(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] AlertDialogParts::popup(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] AlertDialogParts::portal(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
+pub fn[Msg, R] AlertDialogParts::title(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] AlertDialogParts::trigger(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 
 pub struct CheckboxParts[Msg, R] {
   // private fields
@@ -60,6 +80,13 @@ pub fn[Msg, R] CollapsibleParts::panel(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) ->
 pub fn[Msg, R] CollapsibleParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] CollapsibleParts::trigger(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 
+pub struct ComboboxParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] ComboboxParts::input(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] ComboboxParts::listbox(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
+pub fn[Msg, R] ComboboxParts::option(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String) -> @Ui.ViewBuilder[Msg, R]
+
 pub struct DialogParts[Msg, R] {
   // private fields
 }
@@ -70,6 +97,13 @@ pub fn[Msg, R] DialogParts::popup(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.
 pub fn[Msg, R] DialogParts::portal(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
 pub fn[Msg, R] DialogParts::title(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] DialogParts::trigger(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+pub struct MenuParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] MenuParts::content(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
+pub fn[Msg, R] MenuParts::item(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] MenuParts::trigger(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 
 pub struct PopoverParts[Msg, R] {
   // private fields

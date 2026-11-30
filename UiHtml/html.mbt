@@ -23,6 +23,8 @@ pub fn[Props, Model, Msg, R] html_component(
   view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R],
   subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]],
   queries? : ArrayView[@Ui.CompQuery[Props, Model]],
+  shares? : ArrayView[@Ui.SharedBinding[Model, Msg]],
+  props_eq? : (Props, Props) -> Bool,
   model_codec? : @Ui.Codec[Model],
 ) -> @Ui.UiComp[Props, Model, Msg, R] {
   @Ui.UiComp::make(
@@ -32,6 +34,8 @@ pub fn[Props, Model, Msg, R] html_component(
     view~,
     subscriptions?,
     queries?,
+    shares?,
+    props_eq?,
     model_codec?,
   )
 }
@@ -55,6 +59,8 @@ pub fn[Props, Model, Msg, Ev, R] html_emit_component(
   view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R],
   subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]],
   queries? : ArrayView[@Ui.CompQuery[Props, Model]],
+  shares? : ArrayView[@Ui.SharedBinding[Model, Msg]],
+  props_eq? : (Props, Props) -> Bool,
   model_codec? : @Ui.Codec[Model],
 ) -> @Ui.UiEmitComp[Props, Model, Msg, Ev, R] {
   @Ui.UiEmitComp::make(
@@ -64,6 +70,8 @@ pub fn[Props, Model, Msg, Ev, R] html_emit_component(
     view~,
     subscriptions?,
     queries?,
+    shares?,
+    props_eq?,
     model_codec?,
   )
 }
@@ -97,6 +105,25 @@ pub fn[N, Msg, R] html_blur(
 }
 
 ///|
+/// Parse a wire-encoded `"x,y,w,h"` bounding rectangle string returned by host effects.
+pub fn parse_rect_wire(raw : String) -> Rect? {
+  let trimmed = raw.trim().to_owned()
+  if trimmed == "" || trimmed == "none" {
+    return None
+  }
+  try {
+    match @json.parse("[" + trimmed + "]") {
+      Array(
+        [Number(x, ..), Number(y, ..), Number(width, ..), Number(height, ..)],
+      ) => Some({ x, y, width, height, })
+      _ => None
+    }
+  } catch {
+    _ => None
+  }
+}
+
+///|
 /// Measure the bounding `Rect?` of `el_ref` after commit.
 pub fn[N, Msg, R] html_measure(
   el_ref : @Ui.ElemRef[N],
@@ -105,11 +132,7 @@ pub fn[N, Msg, R] html_measure(
   @Ui.IssuedCmd::host_effect(kind="html_measure", target=el_ref.name(), on_done=fn(
     raw,
   ) {
-    if raw == "" || raw == "none" {
-      Some(on_rect(None))
-    } else {
-      Some(on_rect(Some({ x: 0.0, y: 0.0, width: 0.0, height: 0.0, })))
-    }
+    Some(on_rect(parse_rect_wire(raw)))
   })
 }
 
@@ -328,4 +351,148 @@ pub fn[Props, Msg, R] html_output(
   h : @Ui.ViewCtx[Props],
 ) -> @Ui.ViewBuilder[Msg, R] {
   h.el("output")
+}
+
+///|
+/// Start building a `<table>` element.
+pub fn[Props, Msg, R] html_table(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("table")
+}
+
+///|
+/// Start building a `<thead>` element.
+pub fn[Props, Msg, R] html_thead(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("thead")
+}
+
+///|
+/// Start building a `<tbody>` element.
+pub fn[Props, Msg, R] html_tbody(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("tbody")
+}
+
+///|
+/// Start building a `<tr>` element.
+pub fn[Props, Msg, R] html_tr(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("tr")
+}
+
+///|
+/// Start building a `<th>` element.
+pub fn[Props, Msg, R] html_th(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("th")
+}
+
+///|
+/// Start building a `<td>` element.
+pub fn[Props, Msg, R] html_td(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("td")
+}
+
+///|
+/// Start building a `<code>` element.
+pub fn[Props, Msg, R] html_code(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("code")
+}
+
+///|
+/// Start building a `<pre>` element.
+pub fn[Props, Msg, R] html_pre(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("pre")
+}
+
+///|
+/// Start building a `<blockquote>` element.
+pub fn[Props, Msg, R] html_blockquote(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("blockquote")
+}
+
+///|
+/// Start building an `<hr>` void element.
+pub fn[Props, Msg, R] html_hr(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("hr")
+}
+
+///|
+/// Start building a `<br>` void element.
+pub fn[Props, Msg, R] html_br(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("br")
+}
+
+///|
+/// Start building an `<img>` void element.
+pub fn[Props, Msg, R] html_img(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("img")
+}
+
+///|
+/// Start building a `<details>` element.
+pub fn[Props, Msg, R] html_details(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("details")
+}
+
+///|
+/// Start building a `<summary>` element.
+pub fn[Props, Msg, R] html_summary(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("summary")
+}
+
+///|
+/// Start building a `<fieldset>` element.
+pub fn[Props, Msg, R] html_fieldset(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("fieldset")
+}
+
+///|
+/// Start building a `<legend>` element.
+pub fn[Props, Msg, R] html_legend(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("legend")
+}
+
+///|
+/// Start building an `<svg>` element (created with SVG namespace in `UiDom`).
+pub fn[Props, Msg, R] html_svg(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("svg")
+}
+
+///|
+/// Start building an `<path>` SVG element.
+pub fn[Props, Msg, R] html_path(
+  h : @Ui.ViewCtx[Props],
+) -> @Ui.ViewBuilder[Msg, R] {
+  h.el("path")
 }

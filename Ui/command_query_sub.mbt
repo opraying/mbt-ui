@@ -95,6 +95,7 @@ pub enum CmdPayload[Msg] {
     arg~ : String,
     on_done~ : (String) -> Msg?,
   )
+  SharedSend(slot_id~ : Int32, slot_name~ : String, msg_dyn~ : Dyn)
 }
 
 ///|
@@ -181,6 +182,8 @@ pub fn[A, B, R] IssuedCmd::map(
           None => None
         }
       })
+    SharedSend(slot_id~, slot_name~, msg_dyn~) =>
+      SharedSend(slot_id~, slot_name~, msg_dyn~)
   }
   { payload: mapped, phantom: self.phantom, }
 }

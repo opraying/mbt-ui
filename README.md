@@ -10,6 +10,7 @@ Pure-MoonBit UI framework (`native + js` zero-FFI core + `opraying/js` Web DOM h
 ./scripts/ui-build.sh check
 ./scripts/ui-build.sh test
 ./scripts/ui-build.sh run examples/hello
+./scripts/ui-build.sh browser-e2e
 ```
 
 ## Documentation

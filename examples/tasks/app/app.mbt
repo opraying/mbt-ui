@@ -433,6 +433,7 @@ fn confirm_view(
     h,
     open=m.confirm is Some(_),
     modal=true,
+    top_layer=true,
     on_open_change=fn(open) { ConfirmOpen(open) },
     view=fn(parts) {
       match parts.portal(@UiHtml.html_dialog(h)) {

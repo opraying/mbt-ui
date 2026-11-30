@@ -28,6 +28,9 @@ echo "==> 7. consumer SDK tarball & standalone check"
 ./scripts/pack-sdk.sh --check
 ./scripts/test-sdk-consumer.sh
 
+echo "==> 7b. headless Chromium browser E2E (scripts/test-browser-e2e.sh)"
+UI_SDK_REUSE=1 ./scripts/test-browser-e2e.sh
+
 VERSION="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' moon.mod | head -1)"
 baseline="${API_BASELINE_DIR:-}"
 if [[ -z "${baseline}" ]]; then

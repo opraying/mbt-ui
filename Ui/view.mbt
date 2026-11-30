@@ -632,6 +632,8 @@ pub struct ViewCtx[Props] {
   priv queries_map : Map[String, Dyn]
   priv running_cmds : Map[String, Bool]
   priv signal_reads : Array[() -> Unit]
+  priv shared_env : Map[Int32, SharedProviderEntry]
+  priv evictors : Array[(String) -> Bool]
 }
 
 ///|
@@ -644,6 +646,8 @@ pub fn[Props] ViewCtx::make(props : Props) -> ViewCtx[Props] {
     queries_map: Map([]),
     running_cmds: Map([]),
     signal_reads: [],
+    shared_env: Map([]),
+    evictors: [],
   }
 }
 
@@ -731,6 +735,30 @@ pub fn[Props, Msg, R] ViewCtx::keep_alive(
     queries_map: self.queries_map,
     running_cmds: self.running_cmds,
     signal_reads: self.signal_reads,
+    shared_env: self.shared_env,
+    evictors: self.evictors,
+  }
+  body(ka_ctx)
+}
+
+///|
+/// Mark child components inside `body` as keep-alive while `alive(key)` returns `true`.
+/// Kept offscreen children whose `key` fails `alive(key)` are evicted and disposed on the next render.
+pub fn[Props, Msg, R] ViewCtx::keep_alive_where(
+  self : ViewCtx[Props],
+  alive~ : (String) -> Bool,
+  body : (ViewCtx[Props]) -> ViewNode[Msg, R],
+) -> ViewNode[Msg, R] {
+  self.evictors.push(alive)
+  let ka_ctx : ViewCtx[Props] = {
+    props_val: self.props_val,
+    instance_path: self.instance_path,
+    keep_alive_mode: true,
+    queries_map: self.queries_map,
+    running_cmds: self.running_cmds,
+    signal_reads: self.signal_reads,
+    shared_env: self.shared_env,
+    evictors: self.evictors,
   }
   body(ka_ctx)
 }
