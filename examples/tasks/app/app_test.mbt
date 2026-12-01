@@ -54,7 +54,7 @@ async test "SSR of a missing task renders the typed API error" {
 ///|
 async test "create, validate, toggle, filter, open, and delete in TestHost (native + js)" {
   let app = seeded()
-  let tid = @UiTesting.locator_test_id
+  let tid = @UiTesting.Locator::test_id
   let root = @UiTesting.mount_test_root(app.component(), app.route_of("/"))
   root.settle()
   assert_true(root.text().contains("Buy milk"))
@@ -85,18 +85,18 @@ async test "create, validate, toggle, filter, open, and delete in TestHost (nati
   )
   // Toggle checkbox via child UiEmitComp.
   root.fire(
-    @UiTesting.locator_attr("aria-label", value="Mark Buy milk done"),
+    @UiTesting.Locator::attr("aria-label", value="Mark Buy milk done"),
     "click",
   )
   root.settle()
   assert_true(root.text().contains("3 left"))
   // Filter to Done tab.
-  root.fire(@UiTesting.locator_text("Done", exact=true), "click")
+  root.fire(@UiTesting.Locator::text("Done", exact=true), "click")
   root.settle()
   assert_true(root.text().contains("Buy milk"))
   assert_false(root.text().contains("Call Ada"))
   // Back to All and delete task #2 via confirm dialog.
-  root.fire(@UiTesting.locator_text("All", exact=true), "click")
+  root.fire(@UiTesting.Locator::text("All", exact=true), "click")
   root.settle()
   root.fire(tid("delete-2"), "click")
   root.settle()

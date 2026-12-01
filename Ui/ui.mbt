@@ -3,7 +3,7 @@
 ///|
 /// Return the current `opraying/ui` SDK version string.
 pub fn version() -> String {
-  "0.3.0"
+  "0.4.0"
 }
 
 ///|
@@ -42,18 +42,21 @@ pub(all) enum ServiceOutcome {
 }
 
 ///|
-/// Internal handler kind supporting both synchronous and `@async` handlers
+/// Internal handler kind supporting synchronous, `@async`, and push-stream handlers
 /// (and leaving a clean seam for a future native Effect runner).
 pub(all) enum HandlerRunner {
   Sync((Dyn) -> ServiceOutcome)
   Async(async (Dyn) -> ServiceOutcome)
+  Stream((Dyn, (ServiceOutcome) -> Unit) -> () -> Unit)
 }
 
 ///|
-/// Internal layer entry binding either a `CmdService` or a `QueryKey` handler by id.
+/// Internal layer entry binding a `CmdService`, `QueryKey`, `Feature`, or `QueryPersistence` handler.
 pub(all) enum LayerEntry {
   CmdHandler(Int32, HandlerRunner)
   QueryHandler(Int32, HandlerRunner)
+  FeatureHandler(Int32, FeatureMounter)
+  QueryPersistenceLayer(QueryStore, QueryPersistenceConfig)
 }
 
 ///|

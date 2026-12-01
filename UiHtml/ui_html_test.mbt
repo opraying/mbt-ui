@@ -7,23 +7,21 @@ struct CounterModel {
 
 ///|
 test "UiHtml SSR escapes HTML, renders void elements, and dehydrates model" {
-  let comp : @Ui.UiComp[String, CounterModel, Unit, @Ui.NoEnv] = @UiHtml.html_component(
+  let comp : @Ui.UiComp[String, CounterModel, Unit, @Ui.NoEnv] = @UiHtml.component(
     "Counter",
     model_codec=@Ui.Codec::json(),
     init=fn(ctx) { ctx.set({ count: 3, label: ctx.props(), }) },
     update=fn(ctx, _) { ctx.set(ctx.model()) },
     view=fn(h, m) {
-      @UiHtml.html_div(h)
+      @UiHtml.div(h)
       .class_name(@UiHtml.join_class_names(["card", " ", "active"]))
       .children([
-        @UiHtml.html_h1(h).text_child(m.label),
-        @UiHtml.html_input(h)
+        @UiHtml.h1(h).text_child(m.label),
+        @UiHtml.input(h)
         .attr("name", "q")
         .prop_str("value", "<script>")
         .to_node(),
-        @UiHtml.html_button(h)
-        .bool_attr("disabled", true)
-        .text_child("\{m.count}"),
+        @UiHtml.button(h).bool_attr("disabled", true).text_child("\{m.count}"),
       ])
     },
   )
@@ -71,7 +69,7 @@ test "markdown_is_allowed_url blocks XSS schemes and markdown_to_view renders sa
     #|```mbt
     #|let x = "<tag>"
     #|```
-  let comp : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @UiHtml.html_component(
+  let comp : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @UiHtml.component(
     "MdDoc",
     init=fn(ctx) { ctx.set(()) },
     update=fn(ctx, _) { ctx.set(()) },
@@ -95,23 +93,23 @@ test "markdown_is_allowed_url blocks XSS schemes and markdown_to_view renders sa
 
 ///|
 test "UiHtml table and SVG builders render expected tags" {
-  let comp : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @UiHtml.html_component(
+  let comp : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @UiHtml.component(
     "TableSvg",
     init=fn(ctx) { ctx.set(()) },
     update=fn(ctx, _) { ctx.set(()) },
     view=fn(h, _) {
-      @UiHtml.html_div(h).children([
-        @UiHtml.html_table(h).children([
-          @UiHtml.html_thead(h).children([
-            @UiHtml.html_tr(h).children([@UiHtml.html_th(h).text_child("Name")]),
+      @UiHtml.div(h).children([
+        @UiHtml.table(h).children([
+          @UiHtml.thead(h).children([
+            @UiHtml.tr(h).children([@UiHtml.th(h).text_child("Name")]),
           ]),
-          @UiHtml.html_tbody(h).children([
-            @UiHtml.html_tr(h).children([@UiHtml.html_td(h).text_child("Moon")]),
+          @UiHtml.tbody(h).children([
+            @UiHtml.tr(h).children([@UiHtml.td(h).text_child("Moon")]),
           ]),
         ]),
-        @UiHtml.html_svg(h)
+        @UiHtml.svg(h)
         .attr("viewBox", "0 0 10 10")
-        .children([@UiHtml.html_path(h).attr("d", "M0 0 L10 10").to_node()]),
+        .children([@UiHtml.path(h).attr("d", "M0 0 L10 10").to_node()]),
       ])
     },
   )

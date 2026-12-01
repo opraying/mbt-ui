@@ -174,13 +174,35 @@ pub fn render_head_entries(entries : ArrayView[@Ui.HeadEntry]) -> String {
 }
 
 ///|
+/// A failed component instance recorded during server-side rendering (`Renderer.ServerFailure`).
+#derive(Eq, Debug)
+pub(all) struct SsrFailure {
+  path : String
+  phase : String
+  message : String
+}
+
+///|
 /// Output of `render_to_html` / `render_to_html_sync` containing HTML, `<head>`, settled `Model`,
-/// and dehydrated JSON state (`models` + `"~query"`).
+/// failed component instances, and dehydrated JSON state (`models` + `"~query"`).
 pub struct SsrResult[Model] {
   priv html_str : String
   priv head_str : String
   priv model_val : Model
   priv state_json : Json
+  priv failure_list : Array[SsrFailure]
+}
+
+///|
+/// Return the failed component instances recorded during SSR (`Rendered.failures`).
+pub fn[Model] SsrResult::failures(self : SsrResult[Model]) -> Array[SsrFailure] {
+  self.failure_list.copy()
+}
+
+///|
+/// Return `true` when SSR recorded one or more component failures.
+pub fn[Model] SsrResult::has_failures(self : SsrResult[Model]) -> Bool {
+  !self.failure_list.is_empty()
 }
 
 ///|
@@ -272,6 +294,7 @@ pub async fn[Props, Model, Msg] render_to_html(
     head_str: render_head_entries(head),
     model_val: tree.model(),
     state_json: tree.export_state_json(),
+    failure_list: [],
   }
   tree.dispose()
   res
@@ -293,6 +316,7 @@ pub fn[Props, Model, Msg] render_to_html_sync(
     head_str: render_head_entries(head),
     model_val: tree.model(),
     state_json: tree.export_state_json(),
+    failure_list: [],
   }
   tree.dispose()
   res

@@ -420,7 +420,13 @@ pub fn[Props, Model, Msg, R] UiComp::provide(
       })
       {
         model: step.model,
-        cmds: step.cmds.map(fn(c) { { payload: c.payload, phantom: None, } }),
+        cmds: step.cmds.map(fn(c) {
+          {
+            payload: c.payload,
+            skip_on_restore_flag: c.skip_on_restore_flag,
+            phantom: None,
+          }
+        }),
         phantom: None,
       }
     },
@@ -437,7 +443,13 @@ pub fn[Props, Model, Msg, R] UiComp::provide(
       )
       {
         model: step.model,
-        cmds: step.cmds.map(fn(c) { { payload: c.payload, phantom: None, } }),
+        cmds: step.cmds.map(fn(c) {
+          {
+            payload: c.payload,
+            skip_on_restore_flag: c.skip_on_restore_flag,
+            phantom: None,
+          }
+        }),
         phantom: None,
       }
     },
@@ -538,11 +550,13 @@ pub fn[Props, Model, Msg, R] UiComp::run_view(
     props_val: props,
     instance_path,
     keep_alive_mode: false,
+    keep_alive_scope_id: None,
     queries_map,
     running_cmds: Map([]),
     signal_reads: [],
     shared_env: Map([]),
     evictors: [],
+    scoped_evictors: Map([]),
   }
   (self.view_fn)(h, model)
 }
@@ -555,17 +569,20 @@ fn[Props, Model, Msg, R] UiComp::run_view_internal(
   queries_map : Map[String, Dyn],
   shared_env : Map[Int32, SharedProviderEntry],
   evictors : Array[(String) -> Bool],
+  scoped_evictors : Map[Int32, (String) -> Bool],
   instance_path~ : String = "root",
 ) -> ViewNode[Msg, R] {
   let h : ViewCtx[Props] = {
     props_val: props,
     instance_path,
     keep_alive_mode: false,
+    keep_alive_scope_id: None,
     queries_map,
     running_cmds: Map([]),
     signal_reads: [],
     shared_env,
     evictors,
+    scoped_evictors,
   }
   (self.view_fn)(h, model)
 }
@@ -689,7 +706,13 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::provide(
       })
       {
         model: step.model,
-        cmds: step.cmds.map(fn(c) { { payload: c.payload, phantom: None, } }),
+        cmds: step.cmds.map(fn(c) {
+          {
+            payload: c.payload,
+            skip_on_restore_flag: c.skip_on_restore_flag,
+            phantom: None,
+          }
+        }),
         events: step.events,
         phantom: None,
       }
@@ -708,7 +731,13 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::provide(
       )
       {
         model: step.model,
-        cmds: step.cmds.map(fn(c) { { payload: c.payload, phantom: None, } }),
+        cmds: step.cmds.map(fn(c) {
+          {
+            payload: c.payload,
+            skip_on_restore_flag: c.skip_on_restore_flag,
+            phantom: None,
+          }
+        }),
         events: step.events,
         phantom: None,
       }
@@ -761,6 +790,7 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
       comp_name: comp.name,
       key,
       keep_alive: self.keep_alive_mode,
+      keep_alive_scope: self.keep_alive_scope_id,
       props_dyn: comp.props_slot.pack(props),
       mount_fn,
       on_emit: fn(_) { None },
@@ -797,6 +827,7 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
       comp_name: comp.name,
       key,
       keep_alive: self.keep_alive_mode,
+      keep_alive_scope: self.keep_alive_scope_id,
       props_dyn: comp.props_slot.pack(props),
       mount_fn,
       on_emit: fn(d) {
@@ -834,6 +865,15 @@ pub enum RenderedNode {
 }
 
 ///|
+/// Slow-phase timing report delivered by `RuntimeContext::set_on_slow_phase`.
+#derive(Eq, Debug)
+pub(all) struct PhaseTiming {
+  path : String
+  phase : String
+  duration_ms : Int64
+}
+
+///|
 /// Type-erased handle to a mounted child component instance.
 pub struct ChildInstance {
   priv update_props : (Dyn) -> Unit
@@ -844,6 +884,7 @@ pub struct ChildInstance {
   priv sync_queries_fn : () -> Unit
   priv sync_subs_fn : () -> Unit
   priv export_models_fn : (Map[String, Json]) -> Unit
+  priv restore_models_fn : (Map[String, Json]) -> Unit
 }
 
 ///|
@@ -857,19 +898,29 @@ priv struct QueryCacheEntry {
 
 ///|
 /// Shared runtime context hosting the reactive `Graph`, service registry, SWR `QueryCache`,
-/// pending async tasks, router URL state, `SharedSlot` providers, and `MessageLog`.
+/// pending async tasks, router URL state, `SharedSlot` providers, `Feature` handlers,
+/// `QueryPersistence`, slow-phase profiler, and `MessageLog`.
 pub struct RuntimeContext {
   priv graph : Graph
   priv cmd_handlers : Map[Int32, HandlerRunner]
   priv query_handlers : Map[Int32, HandlerRunner]
+  priv feature_handlers : Map[Int32, FeatureMounter]
+  priv mut persistence : QueryPersistenceState?
+  priv stream_subs : Map[String, () -> Unit]
   priv query_cache : Map[String, QueryCacheEntry]
   priv query_query_ids : Map[String, Int32]
+  priv query_reactivity_keys : Map[String, Array[String]]
   priv hydrated_queries : Map[String, Json]
   priv hydrated_models : Map[String, Json]
   priv pending_async : Array[async () -> Unit]
   priv active_switch_gen : Map[String, Int32]
   priv active_running : Map[String, Bool]
   priv router_listeners : Map[Int32, (String) -> Unit]
+  priv router_blockers : Map[Int32, (BlockedAttempt) -> Unit]
+  priv settled_listeners : Map[Int32, (SettledNav) -> Unit]
+  priv lifecycle_listeners : Map[Int32, (MessageLogEntry) -> Unit]
+  priv mut nav_index : Int32
+  priv mut last_settled : SettledNav
   priv root_shared : Map[Int32, SharedProviderEntry]
   priv mut current_shared : Map[Int32, SharedProviderEntry]
   priv mut shared_rev : Int32
@@ -877,6 +928,8 @@ pub struct RuntimeContext {
   priv mut current_url : String
   priv mut host_effect_handler : ((String, String, String) -> String)?
   priv mut on_dirty : (() -> Unit)?
+  priv mut slow_phase_threshold_ms : Int64
+  priv mut on_slow_phase : ((PhaseTiming) -> Unit)?
   priv log : Array[MessageLogEntry]
 }
 
@@ -911,14 +964,29 @@ pub fn RuntimeContext::new(
     graph: Graph::new(),
     cmd_handlers: Map([]),
     query_handlers: Map([]),
+    feature_handlers: Map([]),
+    persistence: None,
+    stream_subs: Map([]),
     query_cache: Map([]),
     query_query_ids: Map([]),
+    query_reactivity_keys: Map([]),
     hydrated_queries,
     hydrated_models,
     pending_async: [],
     active_switch_gen: Map([]),
     active_running: Map([]),
     router_listeners: Map([]),
+    router_blockers: Map([]),
+    settled_listeners: Map([]),
+    lifecycle_listeners: Map([]),
+    nav_index: 0,
+    last_settled: {
+      url: initial_url,
+      from: "",
+      index: 0,
+      quiet: false,
+      scroll: true,
+    },
     root_shared: Map([]),
     current_shared: Map([]),
     shared_rev: 0,
@@ -926,6 +994,8 @@ pub fn RuntimeContext::new(
     current_url: initial_url,
     host_effect_handler: None,
     on_dirty: None,
+    slow_phase_threshold_ms: 16L,
+    on_slow_phase: None,
     log: [],
   }
 }
@@ -940,7 +1010,71 @@ pub fn RuntimeContext::register_entries(
     match e {
       CmdHandler(id, runner) => self.cmd_handlers[id] = runner
       QueryHandler(id, runner) => self.query_handlers[id] = runner
+      FeatureHandler(id, mounter) => self.feature_handlers[id] = mounter
+      QueryPersistenceLayer(store, config) =>
+        self.set_persistence(store, config)
     }
+  }
+}
+
+///|
+/// Attach a `QueryStore` and `QueryPersistenceConfig` to restore/save `persist: true` queries.
+pub fn RuntimeContext::set_persistence(
+  self : RuntimeContext,
+  store : QueryStore,
+  config : QueryPersistenceConfig,
+) -> Unit {
+  self.persistence = Some(QueryPersistenceState::load(store, config))
+}
+
+///|
+/// Invalidate every cached query tagged with `reactivity_key`.
+pub fn RuntimeContext::invalidate_reactivity_key(
+  self : RuntimeContext,
+  reactivity_key : String,
+) -> Unit {
+  self.invalidate_targets([ReactivityKey(reactivity_key)])
+}
+
+///|
+/// Register a slow-phase profiler callback invoked when `init`, `update`, or `render`
+/// meets or exceeds `threshold_ms` milliseconds.
+pub fn RuntimeContext::set_on_slow_phase(
+  self : RuntimeContext,
+  threshold_ms~ : Int64 = 16L,
+  cb : (PhaseTiming) -> Unit,
+) -> Unit {
+  self.slow_phase_threshold_ms = threshold_ms
+  self.on_slow_phase = Some(cb)
+}
+
+///|
+/// Register a listener invoked whenever a `MessageLogEntry` is recorded; returns an unsubscribe closure.
+pub fn RuntimeContext::add_lifecycle_listener(
+  self : RuntimeContext,
+  cb : (MessageLogEntry) -> Unit,
+) -> () -> Unit {
+  let lid = alloc_id()
+  self.lifecycle_listeners[lid] = cb
+  () => self.lifecycle_listeners.remove(lid)
+}
+
+///|
+fn RuntimeContext::report_phase(
+  self : RuntimeContext,
+  path : String,
+  phase : String,
+  start_ms : Int64,
+) -> Unit {
+  match self.on_slow_phase {
+    Some(cb) => {
+      let elapsed = @async.now() - start_ms
+      let dur = if elapsed < 0L { 0L } else { elapsed }
+      if dur >= self.slow_phase_threshold_ms {
+        cb({ path, phase, duration_ms: dur, })
+      }
+    }
+    None => ()
   }
 }
 
@@ -965,13 +1099,30 @@ pub fn RuntimeContext::set_host_effect_handler(
 ///|
 /// Notify all subscribed router listeners that the URL changed.
 pub fn RuntimeContext::notify_url(self : RuntimeContext, url : String) -> Unit {
+  let prev = self.current_url
   self.current_url = url
+  self.nav_index = self.nav_index + 1
+  let settled : SettledNav = {
+    url,
+    from: prev,
+    index: self.nav_index,
+    quiet: false,
+    scroll: true,
+  }
+  self.last_settled = settled
   let snap : Array[(String) -> Unit] = []
   for _, cb in self.router_listeners {
     snap.push(cb)
   }
   for cb in snap {
     cb(url)
+  }
+  let s_snap : Array[(SettledNav) -> Unit] = []
+  for _, cb in self.settled_listeners {
+    s_snap.push(cb)
+  }
+  for cb in s_snap {
+    cb(settled)
   }
   self.mark_dirty()
 }
@@ -1017,7 +1168,17 @@ fn RuntimeContext::record(
   kind : String,
   detail : String,
 ) -> Unit {
-  self.log.push({ path, kind, detail, })
+  let entry : MessageLogEntry = { path, kind, detail, }
+  self.log.push(entry)
+  if !self.lifecycle_listeners.is_empty() {
+    let snap : Array[(MessageLogEntry) -> Unit] = []
+    for _, cb in self.lifecycle_listeners {
+      snap.push(cb)
+    }
+    for cb in snap {
+      cb(entry)
+    }
+  }
 }
 
 ///|
@@ -1044,6 +1205,18 @@ fn RuntimeContext::invalidate_targets(
           None => ()
         }
       }
+      ReactivityKey(rkey) =>
+        for cache_key, tags in self.query_reactivity_keys {
+          if tags.contains(rkey) {
+            match self.query_cache.get(cache_key) {
+              Some(entry) => {
+                entry.stale = true
+                self.query_rev += 1
+              }
+              None => ()
+            }
+          }
+        }
     }
   }
 }
@@ -1119,6 +1292,9 @@ fn[Props, Model] eval_comp_queries(
         let cache_key = q.query_id.to_string() + ":" + args_str
         let wire_key = q.query_name + ":" + args_str
         rt.query_query_ids[cache_key] = q.query_id
+        if !q.reactivity_keys.is_empty() {
+          rt.query_reactivity_keys[cache_key] = q.reactivity_keys
+        }
         // Check hydrated SSR cache first (zero client refetch!).
         if !rt.query_cache.contains(cache_key) {
           match rt.hydrated_queries.get(wire_key) {
@@ -1143,6 +1319,28 @@ fn[Props, Model] eval_comp_queries(
             None => ()
           }
         }
+        // Check QueryPersistence next when not hydrated: restore persisted Success as stale!
+        if !rt.query_cache.contains(cache_key) && q.persist {
+          match (rt.persistence, q.decode_value) {
+            (Some(ps), Some(dec)) =>
+              match ps.restore_json(q.query_name, args_str) {
+                Some((pj, ts)) =>
+                  match dec(pj) {
+                    Some(ok_dyn) =>
+                      rt.query_cache[cache_key] = {
+                        result_dyn: (q.pack_success)(ok_dyn),
+                        fetched_at_ms: ts,
+                        stale: true,
+                        in_flight: false,
+                        ok_json: Some(pj),
+                      }
+                    None => ps.drop_entry(q.query_name, args_str)
+                  }
+                None => ()
+              }
+            _ => ()
+          }
+        }
         let needs_fetch = match rt.query_cache.get(cache_key) {
           None => true
           Some(entry) =>
@@ -1165,11 +1363,19 @@ fn[Props, Model] eval_comp_queries(
           match rt.query_handlers.get(q.query_id) {
             Some(Sync(run_sync)) => {
               let outcome = run_sync(args_dyn)
+              let now = @async.now()
               let (res_dyn, ok_json) = match outcome {
                 Ok(ok_dyn) => {
                   let j : Json? = match q.encode_value {
                     Some(enc) => enc(ok_dyn)
                     None => None
+                  }
+                  if q.persist {
+                    match (rt.persistence, j) {
+                      (Some(ps), Some(val_json)) =>
+                        ps.save_success(q.query_name, args_str, val_json, now)
+                      _ => ()
+                    }
                   }
                   ((q.pack_success)(ok_dyn), j)
                 }
@@ -1177,7 +1383,7 @@ fn[Props, Model] eval_comp_queries(
               }
               rt.query_cache[cache_key] = {
                 result_dyn: res_dyn,
-                fetched_at_ms: @async.now(),
+                fetched_at_ms: now,
                 stale: false,
                 in_flight: false,
                 ok_json,
@@ -1197,11 +1403,19 @@ fn[Props, Model] eval_comp_queries(
               rt.query_cache[cache_key] = loading_entry
               rt.pending_async.push(() => {
                 let outcome = run_async(args_dyn)
+                let now = @async.now()
                 let (res_dyn, ok_json) = match outcome {
                   Ok(ok_dyn) => {
                     let j : Json? = match q.encode_value {
                       Some(enc) => enc(ok_dyn)
                       None => None
+                    }
+                    if q.persist {
+                      match (rt.persistence, j) {
+                        (Some(ps), Some(val_json)) =>
+                          ps.save_success(q.query_name, args_str, val_json, now)
+                        _ => ()
+                      }
                     }
                     ((q.pack_success)(ok_dyn), j)
                   }
@@ -1209,7 +1423,7 @@ fn[Props, Model] eval_comp_queries(
                 }
                 rt.query_cache[cache_key] = {
                   result_dyn: res_dyn,
-                  fetched_at_ms: @async.now(),
+                  fetched_at_ms: now,
                   stale: false,
                   in_flight: false,
                   ok_json,
@@ -1217,8 +1431,69 @@ fn[Props, Model] eval_comp_queries(
                 if ok_json is Some(j) {
                   rt.hydrated_queries[wire_key] = j
                 }
+                rt.query_rev += 1
                 rt.mark_dirty()
               })
+            }
+            Some(Stream(start_stream)) => {
+              match rt.stream_subs.get(cache_key) {
+                Some(stop_prev) => {
+                  stop_prev()
+                  rt.stream_subs.remove(cache_key)
+                }
+                None => ()
+              }
+              if !rt.query_cache.contains(cache_key) {
+                rt.query_cache[cache_key] = {
+                  result_dyn: (q.pack_loading)(prev_dyn),
+                  fetched_at_ms: 0L,
+                  stale: false,
+                  in_flight: true,
+                  ok_json: None,
+                }
+              } else {
+                match rt.query_cache.get(cache_key) {
+                  Some(e) => e.stale = false
+                  None => ()
+                }
+              }
+              let stop = start_stream(args_dyn, fn(outcome) {
+                let now = @async.now()
+                let cur_prev : Dyn? = match rt.query_cache.get(cache_key) {
+                  Some(e) => Some(e.result_dyn)
+                  None => None
+                }
+                let (res_dyn, ok_json) = match outcome {
+                  Ok(ok_dyn) => {
+                    let j : Json? = match q.encode_value {
+                      Some(enc) => enc(ok_dyn)
+                      None => None
+                    }
+                    if q.persist {
+                      match (rt.persistence, j) {
+                        (Some(ps), Some(val_json)) =>
+                          ps.save_success(q.query_name, args_str, val_json, now)
+                        _ => ()
+                      }
+                    }
+                    ((q.pack_success)(ok_dyn), j)
+                  }
+                  Err(err_dyn) => ((q.pack_failure)(err_dyn, cur_prev), None)
+                }
+                rt.query_cache[cache_key] = {
+                  result_dyn: res_dyn,
+                  fetched_at_ms: now,
+                  stale: false,
+                  in_flight: false,
+                  ok_json,
+                }
+                if ok_json is Some(j) {
+                  rt.hydrated_queries[wire_key] = j
+                }
+                rt.query_rev += 1
+                rt.mark_dirty()
+              })
+              rt.stream_subs[cache_key] = stop
             }
             None =>
               if !rt.query_cache.contains(cache_key) {
@@ -1357,20 +1632,38 @@ fn[Msg, R] run_issued_cmds(
               }
             })
           }
-          None => ()
+          Some(Stream(_)) | None => ()
         }
       }
       HostEffect(kind~, target~, arg~, on_done~) => {
         rt.record(path, "host", kind)
         let res = match kind {
-          "router_push" | "router_replace" => {
-            let r = match rt.host_effect_handler {
-              Some(h) => h(kind, target, arg)
-              None => "navigated"
+          "router_push" | "router_replace" =>
+            if !rt.router_blockers.is_empty() {
+              let att : BlockedAttempt = {
+                kind: if kind == "router_push" {
+                  "push"
+                } else {
+                  "replace"
+                },
+                url: arg,
+              }
+              let b_snap : Array[(BlockedAttempt) -> Unit] = []
+              for _, cb in rt.router_blockers {
+                b_snap.push(cb)
+              }
+              for cb in b_snap {
+                cb(att)
+              }
+              "blocked"
+            } else {
+              let r = match rt.host_effect_handler {
+                Some(h) => h(kind, target, arg)
+                None => "navigated"
+              }
+              rt.notify_url(arg)
+              r
             }
-            rt.notify_url(arg)
-            r
-          }
           _ =>
             match rt.host_effect_handler {
               Some(h) => h(kind, target, arg)
@@ -1426,6 +1719,23 @@ fn[Msg, R] reconcile_subs(
           }
           active[sub.key] = () => rt.router_listeners.remove(rid)
         }
+        RouterBlockedSub(on_blocked) => {
+          let bid = alloc_id()
+          rt.router_blockers[bid] = fn(att) {
+            match on_blocked(att) {
+              Some(m) => dispatch(m)
+              None => ()
+            }
+          }
+          active[sub.key] = () => rt.router_blockers.remove(bid)
+        }
+        RouterSettledSub(on_settled) => {
+          let sid = alloc_id()
+          rt.settled_listeners[sid] = fn(nav) { dispatch(on_settled(nav)) }
+          active[sub.key] = () => rt.settled_listeners.remove(sid)
+          // Replay latest settled navigation immediately (matches upstream Router.settled).
+          dispatch(on_settled(rt.last_settled))
+        }
       }
     }
   }
@@ -1450,7 +1760,7 @@ fn[Msg] render_vnode_with_children(
   node : VNode[Msg],
   dispatch : (Msg) -> Unit,
   children_map : Map[String, ChildInstance],
-  kept_map : Map[String, (String, ChildInstance)],
+  kept_map : Map[String, (String, Int32?, ChildInstance)],
   seen_keys : Map[String, Bool],
   shared_env : Map[Int32, SharedProviderEntry],
 ) -> RenderedNode {
@@ -1526,7 +1836,11 @@ fn[Msg] render_vnode_with_children(
       )
     }
     Child(cm) => {
-      let ckey = cm.comp_name + "[" + cm.key + "]"
+      let scope_prefix = match cm.keep_alive_scope {
+        Some(sid) => "scope#" + sid.to_string() + ":"
+        None => ""
+      }
+      let ckey = scope_prefix + cm.comp_name + "[" + cm.key + "]"
       seen_keys[ckey] = true
       let prev_shared = rt.current_shared
       rt.current_shared = shared_env
@@ -1539,10 +1853,10 @@ fn[Msg] render_vnode_with_children(
           match kept_map.get(ckey) {
             Some(revived) => {
               kept_map.remove(ckey)
-              (revived.1.unpark_fn)()
-              (revived.1.update_props)(cm.props_dyn)
-              children_map[ckey] = revived.1
-              revived.1
+              (revived.2.unpark_fn)()
+              (revived.2.update_props)(cm.props_dyn)
+              children_map[ckey] = revived.2
+              revived.2
             }
             None => {
               let on_emit = cm.on_emit
@@ -1562,7 +1876,7 @@ fn[Msg] render_vnode_with_children(
           }
       }
       if cm.keep_alive {
-        kept_map[ckey] = (cm.key, inst)
+        kept_map[ckey] = (cm.key, cm.keep_alive_scope, inst)
       }
       let out = (inst.render_fn)()
       rt.current_shared = prev_shared
@@ -1574,9 +1888,10 @@ fn[Msg] render_vnode_with_children(
 ///|
 fn prune_unseen_children(
   children_map : Map[String, ChildInstance],
-  kept_map : Map[String, (String, ChildInstance)],
+  kept_map : Map[String, (String, Int32?, ChildInstance)],
   seen_keys : Map[String, Bool],
   evictors : ArrayView[(String) -> Bool],
+  scoped_evictors : Map[Int32, (String) -> Bool],
 ) -> Unit {
   let dropped : Array[String] = []
   for k, _ in children_map {
@@ -1596,16 +1911,24 @@ fn prune_unseen_children(
     }
     children_map.remove(k)
   }
-  if !evictors.is_empty() {
+  if !evictors.is_empty() || !scoped_evictors.is_empty() {
     let evicted : Array[String] = []
-    for k, pair in kept_map {
+    for k, entry in kept_map {
       if !seen_keys.contains(k) {
         let mut keep = true
-        for pred in evictors {
-          if !pred(pair.0) {
-            keep = false
-            break
-          }
+        match entry.1 {
+          Some(sid) =>
+            match scoped_evictors.get(sid) {
+              Some(pred) => if !pred(entry.0) { keep = false }
+              None => ()
+            }
+          None =>
+            for pred in evictors {
+              if !pred(entry.0) {
+                keep = false
+                break
+              }
+            }
         }
         if !keep {
           evicted.push(k)
@@ -1614,7 +1937,7 @@ fn prune_unseen_children(
     }
     for k in evicted {
       match kept_map.get(k) {
-        Some(pair) => (pair.1.dispose_fn)()
+        Some(entry) => (entry.2.dispose_fn)()
         None => ()
       }
       kept_map.remove(k)
@@ -1659,7 +1982,7 @@ fn[Props, Model, Msg, R] mount_comp_instance(
   let props_ref : Ref[Props] = Ref(init_props)
   let queries_map : Map[String, Dyn] = Map([])
   let children_map : Map[String, ChildInstance] = Map([])
-  let kept_map : Map[String, (String, ChildInstance)] = Map([])
+  let kept_map : Map[String, (String, Int32?, ChildInstance)] = Map([])
   let active_subs : Map[String, () -> Unit] = Map([])
   let dispatch_ref : Ref[(Msg) -> Unit] = Ref(fn(_) { () })
   let dirty : Ref[Bool] = Ref(true)
@@ -1775,14 +2098,17 @@ fn[Props, Model, Msg, R] mount_comp_instance(
           last_query_rev.val == rt.query_rev => return cached
         _ => ()
       }
+      let t0 = @async.now()
       sync_queries()
       let evictors : Array[(String) -> Bool] = []
+      let scoped_evictors : Map[Int32, (String) -> Bool] = Map([])
       let vn = comp.run_view_internal(
         props_ref.val,
         model_sig.peek(),
         queries_map,
         my_shared,
         evictors,
+        scoped_evictors,
         instance_path=path,
       )
       let seen : Map[String, Bool] = Map([])
@@ -1795,11 +2121,14 @@ fn[Props, Model, Msg, R] mount_comp_instance(
         seen,
         my_shared,
       )
-      prune_unseen_children(children_map, kept_map, seen, evictors)
+      prune_unseen_children(
+        children_map, kept_map, seen, evictors, scoped_evictors,
+      )
       dirty.val = false
       last_shared_rev.val = rt.shared_rev
       last_query_rev.val = rt.query_rev
       cached_render.val = Some(rendered)
+      rt.report_phase(path, "render", t0)
       rendered
     },
     park_fn: () => {
@@ -1823,8 +2152,8 @@ fn[Props, Model, Msg, R] mount_comp_instance(
         (c.dispose_fn)()
       }
       children_map.clear()
-      for _, pair in kept_map {
-        (pair.1.dispose_fn)()
+      for _, entry in kept_map {
+        (entry.2.dispose_fn)()
       }
       kept_map.clear()
       comp_owner.dispose()
@@ -1839,8 +2168,32 @@ fn[Props, Model, Msg, R] mount_comp_instance(
       for _, c in children_map {
         (c.export_models_fn)(out_models)
       }
-      for _, pair in kept_map {
-        (pair.1.export_models_fn)(out_models)
+      for _, entry in kept_map {
+        (entry.2.export_models_fn)(out_models)
+      }
+    },
+    restore_models_fn: fn(models_map) {
+      match (comp.model_codec, models_map.get(path)) {
+        (Some(codec), Some(j)) => {
+          let decoded : Model? = Some(codec.decode(j)) catch { _ => None }
+          match decoded {
+            Some(m) => {
+              ignore(model_sig.set(m))
+              for sf in share_syncs {
+                sf(m)
+              }
+              dirty.val = true
+            }
+            None => ()
+          }
+        }
+        _ => ()
+      }
+      for _, c in children_map {
+        (c.restore_models_fn)(models_map)
+      }
+      for _, entry in kept_map {
+        (entry.2.restore_models_fn)(models_map)
       }
     },
   }
@@ -1862,7 +2215,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   let props_ref : Ref[Props] = Ref(init_props)
   let queries_map : Map[String, Dyn] = Map([])
   let children_map : Map[String, ChildInstance] = Map([])
-  let kept_map : Map[String, (String, ChildInstance)] = Map([])
+  let kept_map : Map[String, (String, Int32?, ChildInstance)] = Map([])
   let active_subs : Map[String, () -> Unit] = Map([])
   let dispatch_ref : Ref[(Msg) -> Unit] = Ref(fn(_) { () })
   let dirty : Ref[Bool] = Ref(true)
@@ -2013,17 +2366,21 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
           last_query_rev.val == rt.query_rev => return cached
         _ => ()
       }
+      let t0 = @async.now()
       sync_queries()
       let evictors : Array[(String) -> Bool] = []
+      let scoped_evictors : Map[Int32, (String) -> Bool] = Map([])
       let h : ViewCtx[Props] = {
         props_val: props_ref.val,
         instance_path: path,
         keep_alive_mode: false,
+        keep_alive_scope_id: None,
         queries_map,
         running_cmds: Map([]),
         signal_reads: [],
         shared_env: my_shared,
         evictors,
+        scoped_evictors,
       }
       let vn = (comp.view_fn)(h, model_sig.peek())
       let seen : Map[String, Bool] = Map([])
@@ -2036,11 +2393,14 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         seen,
         my_shared,
       )
-      prune_unseen_children(children_map, kept_map, seen, evictors)
+      prune_unseen_children(
+        children_map, kept_map, seen, evictors, scoped_evictors,
+      )
       dirty.val = false
       last_shared_rev.val = rt.shared_rev
       last_query_rev.val = rt.query_rev
       cached_render.val = Some(rendered)
+      rt.report_phase(path, "render", t0)
       rendered
     },
     park_fn: () => {
@@ -2064,8 +2424,8 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         (c.dispose_fn)()
       }
       children_map.clear()
-      for _, pair in kept_map {
-        (pair.1.dispose_fn)()
+      for _, entry in kept_map {
+        (entry.2.dispose_fn)()
       }
       kept_map.clear()
       comp_owner.dispose()
@@ -2080,8 +2440,32 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       for _, c in children_map {
         (c.export_models_fn)(out_models)
       }
-      for _, pair in kept_map {
-        (pair.1.export_models_fn)(out_models)
+      for _, entry in kept_map {
+        (entry.2.export_models_fn)(out_models)
+      }
+    },
+    restore_models_fn: fn(models_map) {
+      match (comp.model_codec, models_map.get(path)) {
+        (Some(codec), Some(j)) => {
+          let decoded : Model? = Some(codec.decode(j)) catch { _ => None }
+          match decoded {
+            Some(m) => {
+              ignore(model_sig.set(m))
+              for sf in share_syncs {
+                sf(m)
+              }
+              dirty.val = true
+            }
+            None => ()
+          }
+        }
+        _ => ()
+      }
+      for _, c in children_map {
+        (c.restore_models_fn)(models_map)
+      }
+      for _, entry in kept_map {
+        (entry.2.restore_models_fn)(models_map)
       }
     },
   }
@@ -2093,10 +2477,12 @@ pub struct MountedTree[Model, Msg] {
   priv rt : RuntimeContext
   priv get_model : () -> Model
   priv send_msg : (Msg) -> Unit
+  priv set_props_dyn : (Dyn) -> Unit
   priv render_fn : () -> RenderedNode
   priv sync_all_fn : () -> Unit
   priv dispose_fn : () -> Unit
   priv export_state_fn : () -> Json
+  priv restore_state_fn : (Json) -> Bool
 }
 
 ///|
@@ -2110,7 +2496,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   let props_ref : Ref[Props] = Ref(props)
   let queries_map : Map[String, Dyn] = Map([])
   let children_map : Map[String, ChildInstance] = Map([])
-  let kept_map : Map[String, (String, ChildInstance)] = Map([])
+  let kept_map : Map[String, (String, Int32?, ChildInstance)] = Map([])
   let active_subs : Map[String, () -> Unit] = Map([])
   let dispatch_ref : Ref[(Msg) -> Unit] = Ref(fn(_) { () })
   let hydrated_m : Model? = match
@@ -2118,6 +2504,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
     _ => None
   }
+  let init_t0 = @async.now()
   let (root_owner, (init_cmds, model_sig, my_shared, share_syncs)) = rt.graph.root(fn() {
       let (init_model, init_cmds) = match hydrated_m {
         Some(m) => (m, [])
@@ -2137,6 +2524,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       (init_cmds, model_sig, my_shared, share_syncs)
     },
   )
+  rt.report_phase("root", "init", init_t0)
   let sync_queries = () => {
     eval_comp_queries(
       rt,
@@ -2164,7 +2552,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     }
   }
   dispatch_ref.val = fn(msg) {
-    rt.record("root", "msg", comp.name)
+    let upd_t0 = @async.now()
     eval_comp_queries(
       rt,
       comp.queries,
@@ -2184,6 +2572,8 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     }
     sync_queries()
     sync_subs()
+    rt.report_phase("root", "update", upd_t0)
+    rt.record("root", "msg", comp.name)
     rt.mark_dirty()
     run_issued_cmds(
       rt,
@@ -2203,14 +2593,17 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     my_shared,
   )
   let render_fn = () => {
+    let ren_t0 = @async.now()
     sync_queries()
     let evictors : Array[(String) -> Bool] = []
+    let scoped_evictors : Map[Int32, (String) -> Bool] = Map([])
     let vn = comp.run_view_internal(
       props_ref.val,
       model_sig.peek(),
       queries_map,
       my_shared,
       evictors,
+      scoped_evictors,
       instance_path="root",
     )
     let seen : Map[String, Bool] = Map([])
@@ -2223,13 +2616,33 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       seen,
       my_shared,
     )
-    prune_unseen_children(children_map, kept_map, seen, evictors)
+    prune_unseen_children(
+      children_map, kept_map, seen, evictors, scoped_evictors,
+    )
+    rt.report_phase("root", "render", ren_t0)
     rendered
   }
   {
     rt,
     get_model: () => model_sig.peek(),
     send_msg: fn(m) { (dispatch_ref.val)(m) },
+    set_props_dyn: fn(next_p_dyn) {
+      match comp.props_slot.unpack(next_p_dyn) {
+        Some(next_p) => {
+          let unchanged = match comp.props_eq {
+            Some(eq) => eq(props_ref.val, next_p)
+            None => false
+          }
+          props_ref.val = next_p
+          if !unchanged {
+            sync_queries()
+            sync_subs()
+            rt.mark_dirty()
+          }
+        }
+        None => ()
+      }
+    },
     render_fn,
     sync_all_fn: () => {
       sync_queries()
@@ -2240,12 +2653,16 @@ pub fn[Props, Model, Msg] MountedTree::mount(
         stop()
       }
       active_subs.clear()
+      for _, stop in rt.stream_subs {
+        stop()
+      }
+      rt.stream_subs.clear()
       for _, c in children_map {
         (c.dispose_fn)()
       }
       children_map.clear()
-      for _, pair in kept_map {
-        (pair.1.dispose_fn)()
+      for _, entry in kept_map {
+        (entry.2.dispose_fn)()
       }
       kept_map.clear()
       root_owner.dispose()
@@ -2259,12 +2676,74 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       for _, c in children_map {
         (c.export_models_fn)(all_models)
       }
-      for _, pair in kept_map {
-        (pair.1.export_models_fn)(all_models)
+      for _, entry in kept_map {
+        (entry.2.export_models_fn)(all_models)
       }
       rt.export_state_json_with_models(all_models)
     },
+    restore_state_fn: fn(snapshot) {
+      match snapshot {
+        Object(root_obj) =>
+          match root_obj.get("models") {
+            Some(Object(models_map)) => {
+              let mut restored = false
+              match (comp.model_codec, models_map.get("root")) {
+                (Some(codec), Some(j)) => {
+                  let decoded : Model? = Some(codec.decode(j)) catch {
+                    _ => None
+                  }
+                  match decoded {
+                    Some(m) => {
+                      ignore(model_sig.set(m))
+                      for sf in share_syncs {
+                        sf(m)
+                      }
+                      restored = true
+                    }
+                    None => ()
+                  }
+                }
+                _ => ()
+              }
+              for _, c in children_map {
+                (c.restore_models_fn)(models_map)
+              }
+              for _, entry in kept_map {
+                (entry.2.restore_models_fn)(models_map)
+              }
+              if restored {
+                sync_queries()
+                sync_subs()
+                rt.mark_dirty()
+              }
+              restored
+            }
+            _ => false
+          }
+        _ => false
+      }
+    },
   }
+}
+
+///|
+/// Update the root component's `Props` in place without remounting or losing model/child state.
+pub fn[Props, Model, Msg] MountedTree::set_props(
+  self : MountedTree[Model, Msg],
+  comp : UiComp[Props, Model, Msg, NoEnv],
+  props : Props,
+) -> Unit {
+  (self.set_props_dyn)(comp.props_slot.pack(props))
+}
+
+///|
+/// Restore root and mounted child models from a JSON state snapshot produced by `export_state_json`.
+/// Returns `true` when the root model was decoded and restored via its `Codec[Model]`.
+pub fn[Model, Msg] MountedTree::restore_state_json(
+  self : MountedTree[Model, Msg],
+  snapshot : Json,
+) -> Bool {
+  (self.restore_state_fn)(snapshot)
 }
 
 ///|
@@ -2319,4 +2798,73 @@ pub fn[Model, Msg] MountedTree::runtime(
   self : MountedTree[Model, Msg],
 ) -> RuntimeContext {
   self.rt
+}
+
+///|
+/// Host-neutral component logic without a view (`effect/ui/Component.Definition.logic` `#713`).
+/// Test directly with `to_comp()` in `Story`, or attach any host view (Web `UiHtml` or Native `UiNative`) via `with_view`.
+pub struct CompLogic[Props, Model, Msg, R] {
+  priv name : String
+  priv init : (InitCtx[Props, Model, Msg, R]) -> UpdateStep[Model, Msg, R]
+  priv update : (UpdateCtx[Props, Model, Msg, R], Msg) -> UpdateStep[
+    Model,
+    Msg,
+    R,
+  ]
+  priv subscriptions : ((Model, Props) -> Array[SubItem[Msg, R]])?
+  priv queries : Array[CompQuery[Props, Model]]?
+  priv shares : Array[SharedBinding[Model, Msg]]?
+  priv props_eq : ((Props, Props) -> Bool)?
+  priv model_codec : Codec[Model]?
+}
+
+///|
+/// Define host-neutral component logic (`CompLogic`) reusable across Web and Native hosts.
+pub fn[Props, Model, Msg, R] CompLogic::make(
+  name : String,
+  init~ : (InitCtx[Props, Model, Msg, R]) -> UpdateStep[Model, Msg, R],
+  update~ : (UpdateCtx[Props, Model, Msg, R], Msg) -> UpdateStep[Model, Msg, R],
+  subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]],
+  queries? : ArrayView[CompQuery[Props, Model]],
+  shares? : ArrayView[SharedBinding[Model, Msg]],
+  props_eq? : (Props, Props) -> Bool,
+  model_codec? : Codec[Model],
+) -> CompLogic[Props, Model, Msg, R] {
+  {
+    name,
+    init,
+    update,
+    subscriptions,
+    queries: queries.map(fn(xs) { xs.to_owned() }),
+    shares: shares.map(fn(xs) { xs.to_owned() }),
+    props_eq,
+    model_codec,
+  }
+}
+
+///|
+/// Attach a host-specific `view` function to this `CompLogic`, producing a mountable `UiComp`.
+pub fn[Props, Model, Msg, R] CompLogic::with_view(
+  self : CompLogic[Props, Model, Msg, R],
+  view : (ViewCtx[Props], Model) -> ViewNode[Msg, R],
+) -> UiComp[Props, Model, Msg, R] {
+  UiComp::make(
+    self.name,
+    init=self.init,
+    update=self.update,
+    view~,
+    subscriptions?=self.subscriptions,
+    queries?=self.queries.map(fn(xs) { xs[:] }),
+    shares?=self.shares.map(fn(xs) { xs[:] }),
+    props_eq?=self.props_eq,
+    model_codec?=self.model_codec,
+  )
+}
+
+///|
+/// Convert this `CompLogic` into a headless `UiComp` with an empty view (ideal for `Story` testing).
+pub fn[Props, Model, Msg, R] CompLogic::to_comp(
+  self : CompLogic[Props, Model, Msg, R],
+) -> UiComp[Props, Model, Msg, R] {
+  self.with_view(fn(_h, _m) { ViewNode::empty() })
 }

@@ -210,6 +210,32 @@ pub fn[R] TypedRoutes::print(self : TypedRoutes[R], route : R) -> String {
 }
 
 ///|
+/// Print a typed route `R` to its URL path string (alias for `TypedRoutes::print`, matching upstream `Route.href`).
+pub fn[R] TypedRoutes::href(self : TypedRoutes[R], route : R) -> String {
+  self.print(route)
+}
+
+///|
+/// Issue a Router push command to the printed URL of `route`.
+pub fn[R, Msg, Env] TypedRoutes::push_cmd(
+  self : TypedRoutes[R],
+  route : R,
+  on_done? : (String) -> Msg,
+) -> IssuedCmd[Msg, Env] {
+  router_push_cmd(self.print(route), on_done?)
+}
+
+///|
+/// Issue a Router replace command to the printed URL of `route`.
+pub fn[R, Msg, Env] TypedRoutes::replace_cmd(
+  self : TypedRoutes[R],
+  route : R,
+  on_done? : (String) -> Msg,
+) -> IssuedCmd[Msg, Env] {
+  router_replace_cmd(self.print(route), on_done?)
+}
+
+///|
 /// Subscribe to router URL changes, emitting `on_route(r)` for matched URLs and ignoring unmatched ones.
 pub fn[R, Msg, Env] TypedRoutes::subscription(
   self : TypedRoutes[R],
@@ -237,6 +263,129 @@ pub fn[R, Msg, Env] TypedRoutes::subscription_opt(
   key~ : String = "router",
 ) -> SubItem[Msg, Env] {
   SubItem::router(key, fn(url) { Some(on_route(self.parse(url))) })
+}
+
+///|
+/// Build a navigation-blocking Subscription (`Router.blocked(key)`) that silently blocks push/replace.
+pub fn[Msg, R] router_blocked_sub(key : String) -> SubItem[Msg, R] {
+  {
+    key: "router-blocked:" + key,
+    kind: RouterBlockedSub(fn(_) { None }),
+    phantom: None,
+  }
+}
+
+///|
+/// Build a navigation-blocking Subscription (`Router.blocked(key, f)`) that reports each blocked attempt.
+pub fn[Msg, R] router_blocked_on_sub(
+  key : String,
+  on_blocked : (BlockedAttempt) -> Msg,
+) -> SubItem[Msg, R] {
+  {
+    key: "router-blocked:" + key,
+    kind: RouterBlockedSub(fn(att) { Some(on_blocked(att)) }),
+    phantom: None,
+  }
+}
+
+///|
+/// Subscribe to `router.settled` events (replaying the latest settled navigation, then emitting subsequent settles).
+pub fn[Msg, R] router_settled_sub(
+  on_settled : (SettledNav) -> Msg,
+  key~ : String = "router-settled",
+) -> SubItem[Msg, R] {
+  { key, kind: RouterSettledSub(on_settled), phantom: None, }
+}
+
+///|
+/// A single entry on a `RouterStack[R]` (`@effect/ui/RouterStack.Entry`).
+#derive(Eq, Debug)
+pub(all) struct StackEntry[R] {
+  key : String
+  route : R
+}
+
+///|
+/// Immutable screen stack over typed routes `R` (`@effect/ui/RouterStack.Stack`).
+#derive(Eq, Debug)
+pub struct RouterStack[R] {
+  priv next_seq : Int32
+  priv stack : Array[StackEntry[R]]
+}
+
+///|
+/// Create a `RouterStack[R]` seeded with `initial` as the root screen.
+pub fn[R] RouterStack::make(initial : R) -> RouterStack[R] {
+  { next_seq: 2, stack: [{ key: "screen-1", route: initial, }], }
+}
+
+///|
+/// Return the currently active top `StackEntry[R]`.
+pub fn[R] RouterStack::current(self : RouterStack[R]) -> StackEntry[R] {
+  self.stack[self.stack.length() - 1]
+}
+
+///|
+/// Return the number of screens currently in the stack.
+pub fn[R] RouterStack::depth(self : RouterStack[R]) -> Int32 {
+  self.stack.length()
+}
+
+///|
+/// Return `true` when there is a previous screen to pop back to (`depth > 1`).
+pub fn[R] RouterStack::can_go_back(self : RouterStack[R]) -> Bool {
+  self.stack.length() > 1
+}
+
+///|
+/// Return a snapshot copy of all entries from root to top.
+pub fn[R] RouterStack::entries(self : RouterStack[R]) -> Array[StackEntry[R]] {
+  self.stack.copy()
+}
+
+///|
+/// Push a new screen onto the stack.
+pub fn[R] RouterStack::push(self : RouterStack[R], route : R) -> RouterStack[R] {
+  let next = self.stack.copy()
+  next.push({ key: "screen-" + self.next_seq.to_string(), route, })
+  { next_seq: self.next_seq + 1, stack: next, }
+}
+
+///|
+/// Replace the top screen on the stack with `route`.
+pub fn[R] RouterStack::replace(
+  self : RouterStack[R],
+  route : R,
+) -> RouterStack[R] {
+  let next = self.stack.copy()
+  next[next.length() - 1] = {
+    key: "screen-" + self.next_seq.to_string(),
+    route,
+  }
+  { next_seq: self.next_seq + 1, stack: next, }
+}
+
+///|
+/// Pop the top screen if `can_go_back()` is true; otherwise return unchanged.
+pub fn[R] RouterStack::pop(self : RouterStack[R]) -> RouterStack[R] {
+  if self.stack.length() <= 1 {
+    return self
+  }
+  let next = self.stack.copy()
+  ignore(next.pop())
+  { next_seq: self.next_seq, stack: next, }
+}
+
+///|
+/// Reset the stack to a single root screen `route`.
+pub fn[R] RouterStack::reset(
+  self : RouterStack[R],
+  route : R,
+) -> RouterStack[R] {
+  {
+    next_seq: self.next_seq + 1,
+    stack: [{ key: "screen-" + self.next_seq.to_string(), route, }],
+  }
 }
 
 ///|

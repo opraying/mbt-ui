@@ -214,7 +214,7 @@ pub(all) enum RowEvent {
 fn task_row(
   routes : @Ui.TypedRoutes[Route],
 ) -> @Ui.UiEmitComp[Task, Unit, RowMsg, RowEvent, @Ui.NoEnv] {
-  @UiHtml.html_emit_component(
+  @UiHtml.emit_component(
     "TaskRow",
     init=fn(ctx) { ctx.set(()) },
     update=fn(ctx, msg) {
@@ -228,23 +228,23 @@ fn task_row(
     view=fn(h, _) {
       let task = h.props()
       let done = task.status == Done
-      @UiHtml.html_li(h)
+      @UiHtml.li(h)
       .attr("data-testid", "task-\{task.id}")
       .class_name(if done { "task done" } else { "task" })
       .children([
-        @UiKit.kit_checkbox(h, checked=done, on_toggle=fn(c) { Check(c) }, view=fn(
+        @UiKit.checkbox(h, checked=done, on_toggle=fn(c) { Check(c) }, view=fn(
           parts,
         ) {
           parts
-          .root(@UiHtml.html_button(h))
+          .root(@UiHtml.button(h))
           .attr("aria-label", "Mark \{task.title} done")
           .children([
             parts
-            .indicator(@UiHtml.html_span(h))
+            .indicator(@UiHtml.span(h))
             .text_child(if done { "[x]" } else { "[ ]" }),
           ])
         }),
-        @UiHtml.html_a(h)
+        @UiHtml.a(h)
         .attr("href", routes.print(Detail(task.id)))
         .attr("data-testid", "open-\{task.id}")
         .on_ex(
@@ -253,7 +253,7 @@ fn task_row(
           prevent_default=@Ui.PreventDefault::Always,
         )
         .text_child(task.title),
-        @UiHtml.html_button(h)
+        @UiHtml.button(h)
         .attr("type", "button")
         .attr("data-testid", "delete-\{task.id}")
         .on_click(Remove)
@@ -271,7 +271,7 @@ fn TasksApp::link(
   label : String,
   test_id : String,
 ) -> @Ui.ViewNode[Msg, @Ui.Provided[TaskApi]] {
-  @UiHtml.html_a(h)
+  @UiHtml.a(h)
   .attr("href", self.routes.print(route))
   .attr("data-testid", test_id)
   .on_ex(
@@ -297,45 +297,41 @@ fn TasksApp::list_view(
       RemoveRequested(id) => Some(AskDelete(id))
     }
   }
-  let tabs = @UiKit.kit_tabs(
+  let tabs = @UiKit.tabs(
     h,
     value=Some(filter.key()),
     tabs=[("all", false), ("active", false), ("done", false)],
     on_select=fn(key) { Navigate(List(Filter::from_key(key))) },
     view=fn(parts) {
       parts
-      .root(@UiHtml.html_div(h))
+      .root(@UiHtml.div(h))
       .children([
         parts
-        .list(@UiHtml.html_div(h))
+        .list(@UiHtml.div(h))
         .children([
-          parts.tab(@UiHtml.html_button(h), "all").text_child("All"),
-          parts.tab(@UiHtml.html_button(h), "active").text_child("Active"),
-          parts.tab(@UiHtml.html_button(h), "done").text_child("Done"),
+          parts.tab(@UiHtml.button(h), "all").text_child("All"),
+          parts.tab(@UiHtml.button(h), "active").text_child("Active"),
+          parts.tab(@UiHtml.button(h), "done").text_child("Done"),
         ]),
       ])
     },
   )
   let body = match result.view() {
     @Ui.Initial | @Ui.Loading(previous=None) =>
-      @UiHtml.html_p(h).attr("aria-busy", "true").text_child("Loading tasks...")
+      @UiHtml.p(h).attr("aria-busy", "true").text_child("Loading tasks...")
     @Ui.Failure(_, previous~) =>
       match previous {
         Some(_) =>
-          @UiHtml.html_p(h).attr("role", "alert").text_child("Refresh failed")
+          @UiHtml.p(h).attr("role", "alert").text_child("Refresh failed")
         None =>
-          @UiHtml.html_p(h)
-          .attr("role", "alert")
-          .text_child("Could not load tasks")
+          @UiHtml.p(h).attr("role", "alert").text_child("Could not load tasks")
       }
     @Ui.Success(tasks) | @Ui.Loading(previous=Some(tasks)) => {
       let shown = tasks.filter(fn(t) { filter.matches(t) })
       if shown.is_empty() {
-        @UiHtml.html_p(h)
-        .attr("data-testid", "empty")
-        .text_child("Nothing here")
+        @UiHtml.p(h).attr("data-testid", "empty").text_child("Nothing here")
       } else {
-        @UiHtml.html_ul(h)
+        @UiHtml.ul(h)
         .attr("data-testid", "task-list")
         .children(
           shown.map(fn(t) {
@@ -349,10 +345,10 @@ fn TasksApp::list_view(
     Some(tasks) => tasks.filter(fn(t) { t.status == Todo }).length()
     None => 0
   }
-  @UiHtml.html_section(h).children([
+  @UiHtml.section(h).children([
     tabs,
     body,
-    @UiHtml.html_p(h)
+    @UiHtml.p(h)
     .attr("data-testid", "remaining")
     .text_child("\{remaining} left"),
   ])
@@ -366,13 +362,13 @@ fn TasksApp::detail_view(
   let result = self.task_slot.read(h)
   let content = match result.view() {
     @Ui.Initial | @Ui.Loading(previous=None) =>
-      @UiHtml.html_p(h).text_child("Loading task...")
+      @UiHtml.p(h).text_child("Loading task...")
     @Ui.Success(task) | @Ui.Loading(previous=Some(task)) =>
-      @UiHtml.html_div(h)
+      @UiHtml.div(h)
       .attr("data-testid", "detail")
       .children([
-        @UiHtml.html_h2(h).text_child(task.title),
-        @UiHtml.html_p(h).text_child(
+        @UiHtml.h2(h).text_child(task.title),
+        @UiHtml.p(h).text_child(
           match task.status {
             Todo => "Status: to do"
             Done => "Status: done"
@@ -380,9 +376,9 @@ fn TasksApp::detail_view(
         ),
       ])
     @Ui.Failure(e, ..) =>
-      @UiHtml.html_p(h).attr("role", "alert").text_child(e.message())
+      @UiHtml.p(h).attr("role", "alert").text_child(e.message())
   }
-  @UiHtml.html_section(h).children([
+  @UiHtml.section(h).children([
     self.link(h, List(All), "Back to all tasks", "back"),
     content,
   ])
@@ -397,18 +393,18 @@ fn TasksApp::form_view(
   let report = self.validator.validate(m.form)
   let error = match report.field_view("title") {
     @Ui.Invalid(_, errs) if errs.length() > 0 =>
-      @UiHtml.html_p(h)
+      @UiHtml.p(h)
       .attr("role", "alert")
       .attr("data-testid", "title-error")
       .text_child(errs[0])
     _ => @Ui.ViewNode::empty()
   }
-  @UiHtml.html_form(h)
+  @UiHtml.form(h)
   .attr("data-testid", "new-task")
   .attr("novalidate", "")
   .on_submit(Submit)
   .children([
-    @UiHtml.html_input(h)
+    @UiHtml.input(h)
     .attr("name", "title")
     .attr("placeholder", "What needs doing?")
     .attr("data-testid", "title")
@@ -416,7 +412,7 @@ fn TasksApp::form_view(
     .on_input(fn(s) { DraftChanged(s) })
     .on_ex("blur", fn(_) { Some(DraftBlurred) })
     .to_node(),
-    @UiHtml.html_button(h)
+    @UiHtml.button(h)
     .attr("type", "submit")
     .bool_attr("disabled", m.pending > 0)
     .text_child("Add task"),
@@ -429,32 +425,32 @@ fn confirm_view(
   h : @Ui.ViewCtx[Route],
   m : Model,
 ) -> @Ui.ViewNode[Msg, @Ui.Provided[TaskApi]] {
-  @UiKit.kit_dialog(
+  @UiKit.dialog(
     h,
     open=m.confirm is Some(_),
     modal=true,
     top_layer=true,
     on_open_change=fn(open) { ConfirmOpen(open) },
     view=fn(parts) {
-      match parts.portal(@UiHtml.html_dialog(h)) {
+      match parts.portal(@UiHtml.div(h)) {
         Some(portal) =>
           portal.children([
             parts
-            .popup(@UiHtml.html_div(h))
+            .popup(@UiHtml.div(h))
             .class_name("confirm-popup")
             .attr("data-testid", "confirm")
             .children([
-              parts.title(@UiHtml.html_h2(h)).text_child("Delete this task?"),
+              parts.title(@UiHtml.h2(h)).text_child("Delete this task?"),
               parts
-              .description(@UiHtml.html_p(h))
+              .description(@UiHtml.p(h))
               .text_child("This cannot be undone."),
-              @UiHtml.html_button(h)
+              @UiHtml.button(h)
               .attr("type", "button")
               .attr("data-testid", "confirm-delete")
               .on_click(ConfirmDelete)
               .text_child("Delete"),
               parts
-              .close(@UiHtml.html_button(h))
+              .close(@UiHtml.button(h))
               .attr("data-testid", "cancel")
               .text_child("Cancel"),
             ]),
@@ -471,7 +467,7 @@ pub fn TasksApp::component(
 ) -> @Ui.UiComp[Route, Model, Msg, @Ui.NoEnv] {
   let row = task_row(self.routes)
   let store = self.store
-  let root : @Ui.UiComp[Route, Model, Msg, @Ui.Provided[TaskApi]] = @UiHtml.html_component(
+  let root : @Ui.UiComp[Route, Model, Msg, @Ui.Provided[TaskApi]] = @UiHtml.component(
     "TasksApp",
     model_codec=@Ui.Codec::json(),
     init=fn(ctx) {
@@ -497,12 +493,12 @@ pub fn TasksApp::component(
     view=fn(h, m) {
       let flash = match m.flash {
         Some(text) =>
-          @UiHtml.html_div(h)
+          @UiHtml.div(h)
           .attr("role", "status")
           .attr("data-testid", "flash")
           .children([
-            @UiHtml.html_span(h).text_child(text),
-            @UiHtml.html_button(h)
+            @UiHtml.span(h).text_child(text),
+            @UiHtml.button(h)
             .attr("type", "button")
             .on_click(DismissFlash)
             .text_child("Dismiss"),
@@ -513,12 +509,12 @@ pub fn TasksApp::component(
         List(filter) => self.list_view(h, filter, row)
         Detail(_) => self.detail_view(h)
       }
-      @UiHtml.html_main(h)
+      @UiHtml.main_el(h)
       .class_name("tasks-app")
       .children([
-        @UiHtml.html_header(h).children([
-          @UiHtml.html_h1(h).text_child("Tasks"),
-          @UiHtml.html_span(h)
+        @UiHtml.header(h).children([
+          @UiHtml.h1(h).text_child("Tasks"),
+          @UiHtml.span(h)
           .attr("data-testid", "pushes")
           .text_child("\{m.pushes} updates"),
         ]),

@@ -5,7 +5,7 @@
 # - True in-place SSR DOM node identity preservation across hydration & updates
 # - Zero client query refetches after SSR hydration
 # - Controlled <input> focus & activeElement preservation across character-by-character typing
-# - ElemRef html_focus + html_measure non-zero DOMRect in Chromium
+# - ElemRef focus + measure non-zero DOMRect in Chromium
 # - UiKit Checkbox + Top-Layer <dialog popover="manual"> (:popover-open) + Escape close
 # - SharedSlot ancestor-to-descendant reactive propagation
 # - Full examples/tasks user journey
@@ -219,32 +219,32 @@ pub fn make_e2e_app() -> E2EBundle {
   let banner_slot = banner_q.slot("banner", fn(_p : Unit, _m : E2EModel) {
     Some("Ready")
   })
-  let unit_child : @Ui.UiEmitComp[Unit, Int32, Unit, Unit, @Ui.NoEnv] = @UiHtml.html_emit_component(
+  let unit_child : @Ui.UiEmitComp[Unit, Int32, Unit, Unit, @Ui.NoEnv] = @UiHtml.emit_component(
     "E2EUnitChild",
     init=fn(ctx) { ctx.set(0) },
     update=fn(ctx, _msg : Unit) { ctx.set(ctx.model() + 1).emit(()) },
     view=fn(h, c) {
-      @UiHtml.html_button(h)
+      @UiHtml.button(h)
       .id("unit-btn")
       .on_click(())
       .text_child("UnitBtn:" + c.to_string())
     },
   )
-  let shared_reader : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @UiHtml.html_component(
+  let shared_reader : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @UiHtml.component(
     "SharedReader",
     init=fn(ctx) { ctx.set(()) },
     update=fn(ctx, _) { ctx.set(()).run_one(@Ui.send_shared(shared_counter, ())) },
     view=fn(h, _) {
       let cur = h.read_shared(shared_counter)
-      @UiHtml.html_div(h).children([
-        @UiHtml.html_span(h).id("shared-readout").text_child("Shared:" + cur.to_string()),
-        @UiHtml.html_button(h).id("bump-shared").on_click(()).text_child("BumpShared"),
+      @UiHtml.div(h).children([
+        @UiHtml.span(h).id("shared-readout").text_child("Shared:" + cur.to_string()),
+        @UiHtml.button(h).id("bump-shared").on_click(()).text_child("BumpShared"),
       ])
     },
   )
   let input_ref : @Ui.ElemRef[String] = @Ui.elem_ref("target-input")
   let box_ref : @Ui.ElemRef[String] = @Ui.elem_ref("measure-box")
-  let base : @Ui.UiComp[Unit, E2EModel, E2EMsg, @Ui.NoEnv] = @UiHtml.html_component(
+  let base : @Ui.UiComp[Unit, E2EModel, E2EMsg, @Ui.NoEnv] = @UiHtml.component(
     "BrowserE2EApp",
     model_codec=@Ui.Codec::json(),
     init=fn(ctx) {
@@ -267,12 +267,12 @@ pub fn make_e2e_app() -> E2EBundle {
         FocusInput =>
           ctx
           .set(st)
-          .run_one(@UiHtml.html_focus(input_ref, fn(ok) { FocusDone(ok) }))
+          .run_one(@UiHtml.focus(input_ref, fn(ok) { FocusDone(ok) }))
         FocusDone(ok) => ctx.set({ ..st, focused: ok, })
         MeasureBox =>
           ctx
           .set(st)
-          .run_one(@UiHtml.html_measure(box_ref, fn(r) { Measured(r) }))
+          .run_one(@UiHtml.measure(box_ref, fn(r) { Measured(r) }))
         Measured(Some(r)) =>
           ctx.set({ ..st, measured: "\{r.width.to_int()}x\{r.height.to_int()}", })
         Measured(None) => ctx.set({ ..st, measured: "none", })
@@ -292,84 +292,84 @@ pub fn make_e2e_app() -> E2EBundle {
         @Ui.Failure(_, ..) => "Err"
         _ => "Loading"
       }
-      @UiHtml.html_div(h)
+      @UiHtml.div(h)
       .id("e2e-root")
       .children([
-        @UiHtml.html_p(h).id("banner-text").text_child(banner_txt),
-        @UiKit.kit_checkbox(
+        @UiHtml.p(h).id("banner-text").text_child(banner_txt),
+        @UiKit.checkbox(
           h,
           checked=st.checked,
           on_toggle=fn(c) { ToggleCb(c) },
           view=fn(parts) {
             parts
-            .root(@UiHtml.html_button(h).id("cb-btn"))
+            .root(@UiHtml.button(h).id("cb-btn"))
             .children([
-              parts.indicator(@UiHtml.html_span(h)).text_child("*"),
+              parts.indicator(@UiHtml.span(h)).text_child("*"),
               h.text("ToggleCB"),
             ])
           },
         ),
-        @UiHtml.html_span(h)
+        @UiHtml.span(h)
         .id("unit-count")
         .text_child(st.unit_clicks.to_string()),
         h.child_on(unit_child, (), on_emit=fn(_u : Unit) { Some(BumpUnit) }),
-        @UiHtml.html_input(h)
+        @UiHtml.input(h)
         .id("target-input")
         .ref_(input_ref)
         .prop_str("value", st.typed)
         .on_input(fn(v) { Typed(v) })
         .to_node(),
-        @UiHtml.html_span(h).id("typed-echo").text_child(st.typed),
-        @UiHtml.html_button(h)
+        @UiHtml.span(h).id("typed-echo").text_child(st.typed),
+        @UiHtml.button(h)
         .id("focus-btn")
         .on_click(FocusInput)
         .text_child("FocusInput"),
-        @UiHtml.html_span(h)
+        @UiHtml.span(h)
         .id("focus-ok")
         .text_child(if st.focused { "true" } else { "false" }),
-        @UiHtml.html_div(h)
+        @UiHtml.div(h)
         .id("measure-box")
         .ref_(box_ref)
         .attr("style", "width:160px;height:44px;background:#eee;")
         .text_child("MeasureMe"),
-        @UiHtml.html_button(h)
+        @UiHtml.button(h)
         .id("measure-btn")
         .on_click(MeasureBox)
         .text_child("MeasureBtn"),
-        @UiHtml.html_span(h).id("measured-out").text_child(st.measured),
+        @UiHtml.span(h).id("measured-out").text_child(st.measured),
         h.child(shared_reader, (), key="sr"),
-        @UiKit.kit_dialog(
+        @UiKit.dialog(
           h,
           open=st.dialog_open,
           modal=true,
           top_layer=true,
           on_open_change=fn(o) { SetDialog(o) },
           view=fn(parts) {
-            let portal = match parts.portal(@UiHtml.html_dialog(h)) {
+            let portal = match parts.portal(@UiHtml.div(h)) {
               Some(p) =>
                 p
                 .attr("data-testid", "demo-dialog")
                 .children([
                   parts
                   .popup(
-                    @UiHtml.html_div(h).attr(
+                    @UiHtml.div(h).attr(
                       "style",
                       "position: fixed; inset: 24px; background: white; padding: 16px;",
                     ),
                   )
                   .attr("data-testid", "demo-popup")
                   .children([
-                    parts.title(@UiHtml.html_h2(h)).text_child("DialogReady"),
+                    parts.title(@UiHtml.h2(h)).text_child("DialogReady"),
                     parts
-                    .close(@UiHtml.html_button(h).id("close-dialog"))
+                    .close(@UiHtml.button(h).id("close-dialog"))
                     .text_child("CloseDlg"),
                   ]),
                 ])
               None => @Ui.ViewNode::empty()
             }
-            @UiHtml.html_div(h).children([
+            @UiHtml.div(h).children([
               parts
-              .trigger(@UiHtml.html_button(h).id("open-dialog"))
+              .trigger(@UiHtml.button(h).id("open-dialog"))
               .text_child("OpenDlg"),
               portal,
             ])
@@ -496,7 +496,7 @@ fn main {
       }
     },
   )
-  let comp : @Ui.UiComp[DemoRoute, DemoRoute, RouterMsg, @Ui.NoEnv] = @UiHtml.html_component(
+  let comp : @Ui.UiComp[DemoRoute, DemoRoute, RouterMsg, @Ui.NoEnv] = @UiHtml.component(
     "RouterDemo",
     init=fn(ctx) { ctx.set(ctx.props()) },
     update=fn(ctx, msg) {
@@ -516,13 +516,13 @@ fn main {
         Home => "Home"
         Item(id) => "Item:" + id
       }
-      @UiHtml.html_div(h).children([
-        @UiHtml.html_p(h).id("route-label").text_child(label),
-        @UiHtml.html_a(h)
+      @UiHtml.div(h).children([
+        @UiHtml.p(h).id("route-label").text_child(label),
+        @UiHtml.a(h)
         .id("link-item-7")
         .attr("href", routes.print(Item("7")))
         .text_child("Item 7"),
-        @UiHtml.html_button(h)
+        @UiHtml.button(h)
         .id("push-item-99")
         .on_click(GoTo99)
         .text_child("Push 99"),
@@ -728,13 +728,13 @@ async fn main {
     page.locator("#unit-btn").click().bind(g)
     page.locator("#unit-count").expect_text("1").bind(g)
 
-    // 4. ElemRef html_focus + controlled <input> focus preserved across typing
+    // 4. ElemRef focus + controlled <input> focus preserved across typing
     page.locator("#focus-btn").click().bind(g)
     page.locator("#focus-ok").expect_text("true").bind(g)
     let active_id = page
       .evaluate_json("document.activeElement ? document.activeElement.id : ''")
       .bind(g)
-    assert_str_eq("document.activeElement.id after html_focus", active_id, "\"target-input\"")
+    assert_str_eq("document.activeElement.id after focus", active_id, "\"target-input\"")
     page.keyboard().type_text("hello").bind(g)
     page.locator("#typed-echo").expect_text("hello").bind(g)
     let active_after_type = page
@@ -742,7 +742,7 @@ async fn main {
       .bind(g)
     assert_str_eq("activeElement preserved across typing", active_after_type, "\"target-input\"")
 
-    // 5. ElemRef html_measure real DOMRect (>0 width & height)
+    // 5. ElemRef measure real DOMRect (>0 width & height)
     page.locator("#measure-btn").click().bind(g)
     page.locator("#measured-out").expect_text("160x44").bind(g)
 
@@ -821,7 +821,7 @@ async fn main {
     confirm.expect_visible().bind(g)
     assert_str_eq(
       "tasks: confirm dialog in top layer",
-      tasks.evaluate_json("Boolean(document.querySelector('dialog')?.matches(':popover-open'))").bind(g),
+      tasks.evaluate_json("Boolean(document.querySelector('[popover]')?.matches(':popover-open'))").bind(g),
       "true",
     )
     tasks.get_by_test_id("confirm-delete").click().bind(g)

@@ -1,32 +1,39 @@
 /// - **Overlay**: builder-values — Pure-MoonBit headless accessible UI Kit parts (ARIA, state, keyboard, typeahead, virtual list) matching `opraying/effect-ui/UiKit` (`native + js`).
 
 ///|
-/// Render a headless accessible button (`kit_button`).
-pub fn[Props, Msg, R] kit_button(
+/// Render a headless accessible button (`button`), supporting `pending` (`aria-busy`, `data-pending`).
+pub fn[Props, Msg, R] button(
   h : @Ui.ViewCtx[Props],
   on_press? : Msg,
   disabled~ : Bool = false,
+  pending~ : Bool = false,
   focusable_when_disabled~ : Bool = false,
   button_type~ : String = "button",
   element? : @Ui.ViewBuilder[Msg, R],
 ) -> @Ui.ViewBuilder[Msg, R] {
   let base = match element {
     Some(el) => el
-    None => @UiHtml.html_button(h)
+    None => @UiHtml.button(h)
   }
-  let b = base
+  let inactive = disabled || pending
+  let b0 = base
     .attr("type", button_type)
-    .attr("aria-disabled", if disabled { "true" } else { "false" })
+    .attr("aria-disabled", if inactive { "true" } else { "false" })
     .bool_attr("disabled", disabled && !focusable_when_disabled)
-  match (on_press, disabled) {
+  let b = if pending {
+    b0.attr("aria-busy", "true").attr("data-pending", "")
+  } else {
+    b0
+  }
+  match (on_press, inactive) {
     (Some(msg), false) => b.on_click(msg)
     _ => b
   }
 }
 
 ///|
-/// Render a controlled headless input (`kit_input`).
-pub fn[Props, Msg, R] kit_input(
+/// Render a controlled headless input (`input`).
+pub fn[Props, Msg, R] input(
   h : @Ui.ViewCtx[Props],
   value~ : String,
   on_update? : (String) -> Msg,
@@ -35,7 +42,7 @@ pub fn[Props, Msg, R] kit_input(
 ) -> @Ui.ViewBuilder[Msg, R] {
   let base = match element {
     Some(el) => el
-    None => @UiHtml.html_input(h)
+    None => @UiHtml.input(h)
   }
   let b = base.prop_str("value", value).bool_attr("disabled", disabled)
   match (on_update, disabled) {
@@ -45,7 +52,7 @@ pub fn[Props, Msg, R] kit_input(
 }
 
 ///|
-/// Headless parts handle for `kit_checkbox`.
+/// Headless parts handle for `checkbox`.
 pub struct CheckboxParts[Msg, R] {
   priv checked : Bool
   priv disabled : Bool
@@ -86,8 +93,8 @@ pub fn[Msg, R] CheckboxParts::indicator(
 }
 
 ///|
-/// Render a headless accessible checkbox (`kit_checkbox`).
-pub fn[Props, Msg, R] kit_checkbox(
+/// Render a headless accessible checkbox (`checkbox`).
+pub fn[Props, Msg, R] checkbox(
   h : @Ui.ViewCtx[Props],
   checked~ : Bool,
   on_toggle~ : (Bool) -> Msg,
@@ -99,7 +106,7 @@ pub fn[Props, Msg, R] kit_checkbox(
 }
 
 ///|
-/// Headless parts handle for `kit_switch`.
+/// Headless parts handle for `switch`.
 pub struct SwitchParts[Msg, R] {
   priv checked : Bool
   priv disabled : Bool
@@ -140,8 +147,8 @@ pub fn[Msg, R] SwitchParts::thumb(
 }
 
 ///|
-/// Render a headless accessible switch (`kit_switch`).
-pub fn[Props, Msg, R] kit_switch(
+/// Render a headless accessible switch (`switch`).
+pub fn[Props, Msg, R] switch(
   h : @Ui.ViewCtx[Props],
   checked~ : Bool,
   on_toggle~ : (Bool) -> Msg,
@@ -216,7 +223,7 @@ pub fn roving_next_index(
 }
 
 ///|
-/// Headless parts handle for `kit_tabs`.
+/// Headless parts handle for `tabs`.
 pub struct TabsParts[Msg, R] {
   priv active : String?
   priv disabled_map : Map[String, Bool]
@@ -309,8 +316,8 @@ pub fn[Msg, R] TabsParts::panel(
 }
 
 ///|
-/// Render headless accessible tabs (`kit_tabs`).
-pub fn[Props, Msg, R] kit_tabs(
+/// Render headless accessible tabs (`tabs`).
+pub fn[Props, Msg, R] tabs(
   h : @Ui.ViewCtx[Props],
   value~ : String?,
   tabs~ : ArrayView[(String, Bool)],
@@ -337,7 +344,7 @@ pub fn[Props, Msg, R] kit_tabs(
 }
 
 ///|
-/// Headless parts handle for `kit_dialog`.
+/// Headless parts handle for `dialog`.
 pub struct DialogParts[Msg, R] {
   priv open : Bool
   priv modal : Bool
@@ -362,7 +369,7 @@ pub fn[Msg, R] DialogParts::trigger(
 }
 
 ///|
-/// Conditionally decorate the `<dialog>` portal wrapper when `open == true`.
+/// Conditionally decorate the `<div>` portal wrapper when `open == true`.
 pub fn[Msg, R] DialogParts::portal(
   self : DialogParts[Msg, R],
   el : @Ui.ViewBuilder[Msg, R],
@@ -374,9 +381,10 @@ pub fn[Msg, R] DialogParts::portal(
     el
     .attr("popover", "manual")
     .attr("data-state", "open")
+    .attr("data-open", "")
     .attr("tabindex", "-1")
   } else {
-    el.bool_attr("open", true).attr("data-state", "open")
+    el.attr("data-state", "open").attr("data-open", "")
   }
   Some(
     base.on_key_down(
@@ -442,8 +450,8 @@ pub fn[Msg, R] DialogParts::close(
 }
 
 ///|
-/// Render a headless accessible dialog (`kit_dialog`).
-pub fn[Props, Msg, R] kit_dialog(
+/// Render a headless accessible dialog (`dialog`).
+pub fn[Props, Msg, R] dialog(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   on_open_change~ : (Bool) -> Msg,
@@ -462,7 +470,7 @@ pub fn[Props, Msg, R] kit_dialog(
 }
 
 ///|
-/// Headless parts handle for `kit_collapsible`.
+/// Headless parts handle for `collapsible`.
 pub struct CollapsibleParts[Msg, R] {
   priv open : Bool
   priv disabled : Bool
@@ -509,8 +517,8 @@ pub fn[Msg, R] CollapsibleParts::panel(
 }
 
 ///|
-/// Render a headless collapsible region (`kit_collapsible`).
-pub fn[Props, Msg, R] kit_collapsible(
+/// Render a headless collapsible region (`collapsible`).
+pub fn[Props, Msg, R] collapsible(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   on_open_change~ : (Bool) -> Msg,
@@ -527,7 +535,7 @@ pub fn[Props, Msg, R] kit_collapsible(
 }
 
 ///|
-/// Headless parts handle for `kit_accordion`.
+/// Headless parts handle for `accordion`.
 pub struct AccordionParts[Msg, R] {
   priv base_id : String
   priv phantom_m : Msg?
@@ -546,8 +554,8 @@ pub fn[Msg, R] AccordionParts::root(
 }
 
 ///|
-/// Render a headless accordion container (`kit_accordion`).
-pub fn[Props, Msg, R] kit_accordion(
+/// Render a headless accordion container (`accordion`).
+pub fn[Props, Msg, R] accordion(
   h : @Ui.ViewCtx[Props],
   view~ : (AccordionParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
 ) -> @Ui.ViewNode[Msg, R] {
@@ -555,19 +563,19 @@ pub fn[Props, Msg, R] kit_accordion(
 }
 
 ///|
-/// Render an individual headless accordion item (`kit_accordion_item`).
-pub fn[Props, Msg, R] kit_accordion_item(
+/// Render an individual headless accordion item (`accordion_item`).
+pub fn[Props, Msg, R] accordion_item(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   on_open_change~ : (Bool) -> Msg,
   disabled~ : Bool = false,
   view~ : (CollapsibleParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
 ) -> @Ui.ViewNode[Msg, R] {
-  kit_collapsible(h, open~, on_open_change~, disabled~, view~)
+  collapsible(h, open~, on_open_change~, disabled~, view~)
 }
 
 ///|
-/// Headless parts handle for `kit_radio_group`.
+/// Headless parts handle for `radio_group`.
 pub struct RadioGroupParts[Msg, R] {
   priv value : String?
   priv item_keys : Array[String]
@@ -629,8 +637,8 @@ pub fn[Msg, R] RadioGroupParts::item(
 }
 
 ///|
-/// Render a headless accessible radio group (`kit_radio_group`).
-pub fn[Props, Msg, R] kit_radio_group(
+/// Render a headless accessible radio group (`radio_group`).
+pub fn[Props, Msg, R] radio_group(
   h : @Ui.ViewCtx[Props],
   value~ : String?,
   on_change~ : (String) -> Msg,
@@ -652,7 +660,7 @@ pub fn[Props, Msg, R] kit_radio_group(
 }
 
 ///|
-/// Headless parts handle for `kit_tooltip`.
+/// Headless parts handle for `tooltip`.
 pub struct TooltipParts[Msg, R] {
   priv open : Bool
   priv base_id : String
@@ -692,8 +700,8 @@ pub fn[Msg, R] TooltipParts::popup(
 }
 
 ///|
-/// Render a headless tooltip (`kit_tooltip`).
-pub fn[Props, Msg, R] kit_tooltip(
+/// Render a headless tooltip (`tooltip`).
+pub fn[Props, Msg, R] tooltip(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   on_open_change~ : (Bool) -> Msg,
@@ -703,7 +711,7 @@ pub fn[Props, Msg, R] kit_tooltip(
 }
 
 ///|
-/// Headless parts handle for `kit_popover`.
+/// Headless parts handle for `popover`.
 pub struct PopoverParts[Msg, R] {
   priv open : Bool
   priv on_open_change : (Bool) -> Msg
@@ -752,8 +760,8 @@ pub fn[Msg, R] PopoverParts::popup(
 }
 
 ///|
-/// Render a headless popover (`kit_popover`).
-pub fn[Props, Msg, R] kit_popover(
+/// Render a headless popover (`popover`).
+pub fn[Props, Msg, R] popover(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   on_open_change~ : (Bool) -> Msg,
@@ -763,7 +771,7 @@ pub fn[Props, Msg, R] kit_popover(
 }
 
 ///|
-/// Headless parts handle for `kit_select`.
+/// Headless parts handle for `select`.
 pub struct SelectParts[Msg, R] {
   priv open : Bool
   priv value : String?
@@ -845,8 +853,8 @@ pub fn[Msg, R] SelectParts::option(
 }
 
 ///|
-/// Render a headless select widget (`kit_select`).
-pub fn[Props, Msg, R] kit_select(
+/// Render a headless select widget (`select`).
+pub fn[Props, Msg, R] select(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   value~ : String?,
@@ -878,7 +886,7 @@ pub fn[Props, Msg, R] kit_select(
 }
 
 ///|
-/// Headless parts handle for `kit_progress`.
+/// Headless parts handle for `progress`.
 pub struct ProgressParts[Msg, R] {
   priv value : Double?
   priv min : Double
@@ -906,8 +914,8 @@ pub fn[Msg, R] ProgressParts::root(
 }
 
 ///|
-/// Render a headless accessible progress bar (`kit_progress`).
-pub fn[Props, Msg, R] kit_progress(
+/// Render a headless accessible progress bar (`progress`).
+pub fn[Props, Msg, R] progress(
   h : @Ui.ViewCtx[Props],
   value~ : Double?,
   min~ : Double = 0.0,
@@ -919,7 +927,7 @@ pub fn[Props, Msg, R] kit_progress(
 }
 
 ///|
-/// Headless parts handle for `kit_slider`.
+/// Headless parts handle for `slider`.
 pub struct SliderParts[Msg, R] {
   priv value : Double
   priv min : Double
@@ -963,8 +971,8 @@ pub fn[Msg, R] SliderParts::thumb(
 }
 
 ///|
-/// Render a headless accessible slider (`kit_slider`).
-pub fn[Props, Msg, R] kit_slider(
+/// Render a headless accessible slider (`slider`).
+pub fn[Props, Msg, R] slider(
   h : @Ui.ViewCtx[Props],
   value~ : Double,
   on_change~ : (Double) -> Msg,
@@ -1081,7 +1089,7 @@ pub fn virtual_list_window(
 }
 
 ///|
-/// Headless parts handle for `kit_alert_dialog` (`role="alertdialog"`).
+/// Headless parts handle for `alert_dialog` (`role="alertdialog"`).
 pub struct AlertDialogParts[Msg, R] {
   priv open : Bool
   priv top_layer : Bool
@@ -1197,8 +1205,8 @@ pub fn[Msg, R] AlertDialogParts::action(
 }
 
 ///|
-/// Render a headless accessible alert dialog (`kit_alert_dialog`).
-pub fn[Props, Msg, R] kit_alert_dialog(
+/// Render a headless accessible alert dialog (`alert_dialog`).
+pub fn[Props, Msg, R] alert_dialog(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   on_open_change~ : (Bool) -> Msg,
@@ -1215,7 +1223,7 @@ pub fn[Props, Msg, R] kit_alert_dialog(
 }
 
 ///|
-/// Headless parts handle for `kit_menu` (`role="menu"` / `role="menuitem"`).
+/// Headless parts handle for `menu` (`role="menu"` / `role="menuitem"`).
 pub struct MenuParts[Msg, R] {
   priv open : Bool
   priv item_keys : Array[String]
@@ -1323,8 +1331,8 @@ pub fn[Msg, R] MenuParts::item(
 }
 
 ///|
-/// Render a headless accessible menu (`kit_menu`).
-pub fn[Props, Msg, R] kit_menu(
+/// Render a headless accessible menu (`menu`).
+pub fn[Props, Msg, R] menu(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   items~ : ArrayView[(String, Bool)],
@@ -1354,7 +1362,7 @@ pub fn[Props, Msg, R] kit_menu(
 }
 
 ///|
-/// Headless parts handle for `kit_combobox` (`role="combobox"` + `role="listbox"`).
+/// Headless parts handle for `combobox` (`role="combobox"` + `role="listbox"`).
 pub struct ComboboxParts[Msg, R] {
   priv open : Bool
   priv value : String
@@ -1433,7 +1441,7 @@ pub fn[Msg, R] ComboboxParts::listbox(
 }
 
 ///|
-/// Decorate an option element (`role="option"`) inside `kit_combobox`.
+/// Decorate an option element (`role="option"`) inside `combobox`.
 pub fn[Msg, R] ComboboxParts::option(
   self : ComboboxParts[Msg, R],
   el : @Ui.ViewBuilder[Msg, R],
@@ -1463,8 +1471,8 @@ pub fn[Msg, R] ComboboxParts::option(
 }
 
 ///|
-/// Render a headless accessible combobox (`kit_combobox`).
-pub fn[Props, Msg, R] kit_combobox(
+/// Render a headless accessible combobox (`combobox`).
+pub fn[Props, Msg, R] combobox(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   value~ : String,
@@ -1495,4 +1503,365 @@ pub fn[Props, Msg, R] kit_combobox(
     base_id: h.id("combobox"),
     phantom: None,
   })
+}
+
+///|
+/// Wall-clock time of day (`@effect/ui-kit/TimeField.TimeOfDay`).
+#derive(Eq, Debug)
+pub(all) struct TimeOfDay {
+  hour : Int32
+  minute : Int32
+  second : Int32
+}
+
+///|
+/// Construct a clamped `TimeOfDay` (`hour` in `0..23`, `minute`/`second` in `0..59`).
+pub fn TimeOfDay::make(
+  hour : Int32,
+  minute : Int32,
+  second~ : Int32 = 0,
+) -> TimeOfDay {
+  let h = if hour < 0 { 0 } else if hour > 23 { 23 } else { hour }
+  let m = if minute < 0 { 0 } else if minute > 59 { 59 } else { minute }
+  let s = if second < 0 { 0 } else if second > 59 { 59 } else { second }
+  { hour: h, minute: m, second: s, }
+}
+
+///|
+fn pad2(n : Int32) -> String {
+  if n < 10 {
+    "0" + n.to_string()
+  } else {
+    n.to_string()
+  }
+}
+
+///|
+/// Format a `TimeOfDay` as `"HH:MM"` or `"HH:MM:SS"` (24h) or `"HH:MM AM/PM"` (12h).
+pub fn format_time_of_day(
+  time : TimeOfDay,
+  hour12~ : Bool = false,
+  show_seconds~ : Bool = false,
+) -> String {
+  let sec_part = if show_seconds { ":" + pad2(time.second) } else { "" }
+  if hour12 {
+    let suffix = if time.hour >= 12 { " PM" } else { " AM" }
+    let h12 = match time.hour % 12 {
+      0 => 12
+      v => v
+    }
+    pad2(h12) + ":" + pad2(time.minute) + sec_part + suffix
+  } else {
+    pad2(time.hour) + ":" + pad2(time.minute) + sec_part
+  }
+}
+
+///|
+/// Visible 2D cell window computed by `virtual_grid_window` (`@effect/ui-kit/VirtualGrid`).
+#derive(Eq, Debug)
+pub(all) struct VirtualGridRange {
+  row_start : Int32
+  row_end : Int32
+  col_start : Int32
+  col_end : Int32
+  total_height : Double
+  total_width : Double
+  offset_top : Double
+  offset_left : Double
+}
+
+///|
+/// Compute the visible 2D row/column window for a uniform-size `VirtualGrid`.
+pub fn virtual_grid_window(
+  row_count~ : Int32,
+  col_count~ : Int32,
+  row_height~ : Double,
+  col_width~ : Double,
+  scroll_top~ : Double,
+  scroll_left~ : Double,
+  viewport_height~ : Double,
+  viewport_width~ : Double,
+  overscan~ : Int32 = 2,
+) -> VirtualGridRange {
+  let r_win = virtual_list_window(
+    count=row_count,
+    item_height=row_height,
+    scroll_top~,
+    viewport_height~,
+    overscan~,
+  )
+  let c_win = virtual_list_window(
+    count=col_count,
+    item_height=col_width,
+    scroll_top=scroll_left,
+    viewport_height=viewport_width,
+    overscan~,
+  )
+  {
+    row_start: r_win.start,
+    row_end: r_win.end,
+    col_start: c_win.start,
+    col_end: c_win.end,
+    total_height: r_win.total_height,
+    total_width: c_win.total_height,
+    offset_top: r_win.offset_top,
+    offset_left: c_win.offset_top,
+  }
+}
+
+///|
+/// A toast notification entry managed by `ToasterState` (`@effect/ui-kit/Toaster`).
+#derive(Eq, Debug)
+pub(all) struct ToastItem {
+  id : String
+  title : String
+  description : String
+  urgent : Bool
+}
+
+///|
+/// Immutable headless toast notification queue (`ToasterState`).
+#derive(Eq, Debug)
+pub struct ToasterState {
+  priv next_seq : Int32
+  priv entries : Array[ToastItem]
+}
+
+///|
+/// Create an empty `ToasterState`.
+pub fn ToasterState::empty() -> ToasterState {
+  { next_seq: 1, entries: [], }
+}
+
+///|
+/// Push a new toast into `ToasterState`, returning `(next_state, toast_id)`.
+pub fn ToasterState::push(
+  self : ToasterState,
+  title : String,
+  description~ : String = "",
+  urgent~ : Bool = false,
+) -> (ToasterState, String) {
+  let id = "toast-" + self.next_seq.to_string()
+  let next_entries = self.entries.copy()
+  next_entries.push({ id, title, description, urgent, })
+  ({ next_seq: self.next_seq + 1, entries: next_entries, }, id)
+}
+
+///|
+/// Dismiss a toast by `id`.
+pub fn ToasterState::dismiss(self : ToasterState, id : String) -> ToasterState {
+  let next_entries = self.entries.filter(fn(t) { t.id != id })
+  { next_seq: self.next_seq, entries: next_entries, }
+}
+
+///|
+/// Clear all active toasts.
+pub fn ToasterState::clear(self : ToasterState) -> ToasterState {
+  { next_seq: self.next_seq, entries: [], }
+}
+
+///|
+/// Return a snapshot of active `ToastItem`s in insertion order.
+pub fn ToasterState::items(self : ToasterState) -> Array[ToastItem] {
+  self.entries.copy()
+}
+
+///|
+/// Decorate a toast item container with ARIA `role` (`"alert"` when urgent, `"status"` otherwise) and `aria-live`.
+pub fn[Msg, R] toast_item(
+  el : @Ui.ViewBuilder[Msg, R],
+  item : ToastItem,
+) -> @Ui.ViewBuilder[Msg, R] {
+  el
+  .attr("role", if item.urgent { "alert" } else { "status" })
+  .attr("aria-live", if item.urgent { "assertive" } else { "polite" })
+  .attr("data-toast-id", item.id)
+}
+
+///|
+/// Headless parts builder for `time_field` (`@effect/ui-kit/TimeField`).
+pub struct TimeFieldParts[Msg, R] {
+  priv value : TimeOfDay
+  priv disabled : Bool
+  priv on_change : (TimeOfDay) -> Msg
+  priv base_id : String
+  priv phantom : R?
+}
+
+///|
+/// Decorate the `time_field` group container (`role="group"`).
+pub fn[Msg, R] TimeFieldParts::root(
+  self : TimeFieldParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  let _ = self.phantom
+  el
+  .id(self.base_id)
+  .attr("role", "group")
+  .bool_attr("aria-disabled", self.disabled)
+}
+
+///|
+/// Decorate the hour spinbutton (`role="spinbutton"`, ArrowUp/ArrowDown cycles `0..23`).
+pub fn[Msg, R] TimeFieldParts::hour(
+  self : TimeFieldParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  let b = el
+    .attr("role", "spinbutton")
+    .attr("aria-label", "Hour")
+    .attr("aria-valuemin", "0")
+    .attr("aria-valuemax", "23")
+    .attr("aria-valuenow", self.value.hour.to_string())
+    .attr("tabindex", if self.disabled { "-1" } else { "0" })
+  if self.disabled {
+    b
+  } else {
+    b.on_key_down(
+      fn(k) {
+        if k == "ArrowUp" {
+          Some(
+            (self.on_change)({ ..self.value, hour: (self.value.hour + 1) % 24, }),
+          )
+        } else if k == "ArrowDown" {
+          Some(
+            (self.on_change)({
+              ..self.value,
+              hour: (self.value.hour + 23) % 24,
+            }),
+          )
+        } else {
+          None
+        }
+      },
+      prevent_default=true,
+    )
+  }
+}
+
+///|
+/// Decorate the minute spinbutton (`role="spinbutton"`, ArrowUp/ArrowDown cycles `0..59`).
+pub fn[Msg, R] TimeFieldParts::minute(
+  self : TimeFieldParts[Msg, R],
+  el : @Ui.ViewBuilder[Msg, R],
+) -> @Ui.ViewBuilder[Msg, R] {
+  let b = el
+    .attr("role", "spinbutton")
+    .attr("aria-label", "Minute")
+    .attr("aria-valuemin", "0")
+    .attr("aria-valuemax", "59")
+    .attr("aria-valuenow", self.value.minute.to_string())
+    .attr("tabindex", if self.disabled { "-1" } else { "0" })
+  if self.disabled {
+    b
+  } else {
+    b.on_key_down(
+      fn(k) {
+        if k == "ArrowUp" {
+          Some(
+            (self.on_change)({
+              ..self.value,
+              minute: (self.value.minute + 1) % 60,
+            }),
+          )
+        } else if k == "ArrowDown" {
+          Some(
+            (self.on_change)({
+              ..self.value,
+              minute: (self.value.minute + 59) % 60,
+            }),
+          )
+        } else {
+          None
+        }
+      },
+      prevent_default=true,
+    )
+  }
+}
+
+///|
+/// Render a headless accessible `time_field` (`@effect/ui-kit/TimeField`).
+pub fn[Props, Msg, R] time_field(
+  h : @Ui.ViewCtx[Props],
+  value~ : TimeOfDay,
+  on_change~ : (TimeOfDay) -> Msg,
+  disabled~ : Bool = false,
+  view~ : (TimeFieldParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
+) -> @Ui.ViewNode[Msg, R] {
+  view({ value, disabled, on_change, base_id: h.id("time"), phantom: None, })
+}
+
+///|
+/// Cardinal swipe gesture direction (`@effect/ui-kit/Swipe.Direction`).
+#derive(Eq, Debug)
+pub(all) enum SwipeDirection {
+  Left
+  Right
+  Up
+  Down
+}
+
+///|
+/// Detect whether a pointer drag `(dx, dy)` exceeds `threshold` along a cardinal `SwipeDirection`.
+pub fn detect_swipe(
+  dx : Double,
+  dy : Double,
+  threshold~ : Double = 40.0,
+) -> SwipeDirection? {
+  let ax = if dx < 0.0 { -dx } else { dx }
+  let ay = if dy < 0.0 { -dy } else { dy }
+  if ax >= ay && ax >= threshold {
+    Some(if dx > 0.0 { Right } else { Left })
+  } else if ay > ax && ay >= threshold {
+    Some(if dy > 0.0 { Down } else { Up })
+  } else {
+    None
+  }
+}
+
+///|
+/// File metadata checked by `validate_file_drop` (`@effect/ui-kit/FileDrop` `maxSize` `#621`).
+#derive(Eq, Debug)
+pub(all) struct FileDropEntry {
+  name : String
+  size_bytes : Int64
+  mime : String
+}
+
+///|
+/// Partition dropped files into `(accepted, rejected)` enforcing optional `max_size_bytes`.
+pub fn validate_file_drop(
+  files : ArrayView[FileDropEntry],
+  max_size_bytes? : Int64,
+) -> (Array[FileDropEntry], Array[FileDropEntry]) {
+  let accepted : Array[FileDropEntry] = []
+  let rejected : Array[FileDropEntry] = []
+  for f in files {
+    let ok = match max_size_bytes {
+      Some(limit) => f.size_bytes <= limit
+      None => true
+    }
+    if ok {
+      accepted.push(f)
+    } else {
+      rejected.push(f)
+    }
+  }
+  (accepted, rejected)
+}
+
+///|
+/// Return the first invalid field name in `field_order` from a `FormReport` (`@effect/ui-kit/Form.FormFocusInvalid` `#673`).
+pub fn first_invalid_field(
+  report : @Ui.FormReport,
+  field_order : ArrayView[String],
+) -> String? {
+  for name in field_order {
+    match report.field_view(name) {
+      @Ui.Invalid(_, _) => return Some(name)
+      _ => ()
+    }
+  }
+  None
 }

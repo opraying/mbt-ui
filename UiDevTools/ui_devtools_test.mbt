@@ -32,7 +32,7 @@ test "diff_json detects added, removed, and changed paths deterministically" {
 
 ///|
 test "Inspector tracks snapshots, diffs, and MessageLog entries on native and js" {
-  let comp : @Ui.UiComp[Unit, DevModel, String, @Ui.NoEnv] = @UiHtml.html_component(
+  let comp : @Ui.UiComp[Unit, DevModel, String, @Ui.NoEnv] = @UiHtml.component(
     "DevApp",
     model_codec=@Ui.Codec::json(),
     init=fn(ctx) { ctx.set({ count: 0, title: "init", }) },
@@ -40,7 +40,7 @@ test "Inspector tracks snapshots, diffs, and MessageLog entries on native and js
       let m = ctx.model()
       ctx.set({ count: m.count + 1, title: msg, })
     },
-    view=fn(h, m) { @UiHtml.html_p(h).text_child("\{m.title}:\{m.count}") },
+    view=fn(h, m) { @UiHtml.p(h).text_child("\{m.title}:\{m.count}") },
   )
   let tree = @Ui.MountedTree::mount(comp, (), @Ui.RuntimeContext::new())
   let insp = @UiDevTools.Inspector::attach(tree)

@@ -13,7 +13,7 @@ suberror TestApiErr {
 
 ///|
 test "opraying/ui scaffold version" {
-  assert_eq(@Ui.version(), "0.3.0")
+  assert_eq(@Ui.version(), "0.4.0")
 }
 
 ///|
@@ -487,4 +487,103 @@ test "keep_alive parks/unparks child owner and keep_alive_where disposes evicted
   ignore(tree.render())
   tree.dispose()
   assert_eq(g.topology().slots().0, base_slots)
+}
+
+///|
+test "RouterStack, router_settled_sub, and router_blocked_on_sub work on native + js" {
+  let s0 = @Ui.RouterStack::make("home")
+  assert_eq(s0.depth(), 1)
+  assert_false(s0.can_go_back())
+  let s1 = s0.push("settings").push("profile")
+  assert_eq(s1.depth(), 3)
+  assert_true(s1.can_go_back())
+  assert_eq(s1.current().route, "profile")
+  let s2 = s1.replace("account")
+  assert_eq(s2.depth(), 3)
+  assert_eq(s2.current().route, "account")
+  let s3 = s2.pop()
+  assert_eq(s3.depth(), 2)
+  assert_eq(s3.current().route, "settings")
+  assert_eq(s3.reset("login").depth(), 1)
+
+  let comp : @Ui.UiComp[
+    Unit,
+    (Bool, Array[String], Array[String]),
+    String,
+    @Ui.NoEnv,
+  ] = @Ui.UiComp::make(
+    "NavGuard",
+    init=fn(ctx) { ctx.set((true, [], [])) },
+    update=fn(ctx, msg) {
+      let (guard_on, settled, blocked) = ctx.model()
+      if msg == "try-push" {
+        ctx
+        .set((guard_on, settled, blocked))
+        .run_one(@Ui.router_push_cmd("/next"))
+      } else if msg == "unlock" {
+        ctx.set((false, settled, blocked))
+      } else if msg.has_prefix("S:") {
+        let next = settled.copy()
+        next.push(msg)
+        ctx.set((guard_on, next, blocked))
+      } else if msg.has_prefix("B:") {
+        let next = blocked.copy()
+        next.push(msg)
+        ctx.set((guard_on, settled, next))
+      } else {
+        ctx.set((guard_on, settled, blocked))
+      }
+    },
+    subscriptions=fn(st, _props) {
+      let subs : Array[@Ui.SubItem[String, @Ui.NoEnv]] = [
+        @Ui.router_settled_sub(fn(nav) { "S:\{nav.from}->\{nav.url}" }),
+      ]
+      if st.0 {
+        subs.push(
+          @Ui.router_blocked_on_sub("dirty", fn(att) {
+            "B:\{att.kind}:\{att.url}"
+          }),
+        )
+      }
+      subs
+    },
+    view=fn(h, st) { h.text("\{st.1.length()}/\{st.2.length()}") },
+  )
+  let rt = @Ui.RuntimeContext::new(initial_url="/start")
+  let tree = @Ui.MountedTree::mount(comp, (), rt)
+  ignore(tree.render())
+  // Initial settled event replayed immediately on subscribe
+  assert_eq(tree.model().1, ["S:->/start"])
+  // Push while guarded -> blocked & reported!
+  tree.send("try-push")
+  assert_eq(rt.current_url(), "/start")
+  assert_eq(tree.model().2, ["B:push:/next"])
+  // Unlock guard, push again -> navigates & settles!
+  tree.send("unlock")
+  tree.send("try-push")
+  assert_eq(rt.current_url(), "/next")
+  assert_eq(tree.model().1, ["S:->/start", "S:/start->/next"])
+  tree.dispose()
+}
+
+///|
+test "CompLogic shares init/update across views and IssuedCmd::skip_on_restore preserves marker" {
+  let c : @Ui.IssuedCmd[Int32, @Ui.NoEnv] = @Ui.cmd_succeed(1).skip_on_restore()
+  assert_true(c.is_skip_on_restore())
+  assert_true(c.map(fn(x) { x + 1 }).is_skip_on_restore())
+  let logic : @Ui.CompLogic[Int32, Int32, Int32, @Ui.NoEnv] = @Ui.CompLogic::make(
+    "SharedCounter",
+    init=fn(ctx) { ctx.set(ctx.props()) },
+    update=fn(ctx, delta) { ctx.set(ctx.model() + delta) },
+  )
+  let web_comp = logic.with_view(fn(h, m) { h.text("web:\{m}") })
+  let tui_comp = logic.with_view(fn(h, m) { h.text("tui:\{m}") })
+  let t1 = @Ui.MountedTree::mount(web_comp, 10, @Ui.RuntimeContext::new())
+  t1.send(5)
+  assert_eq(extract_text(t1.render()), "web:15")
+  t1.dispose()
+  let t2 = @Ui.MountedTree::mount(tui_comp, 20, @Ui.RuntimeContext::new())
+  t2.send(-3)
+  assert_eq(extract_text(t2.render()), "tui:17")
+  t2.dispose()
 }

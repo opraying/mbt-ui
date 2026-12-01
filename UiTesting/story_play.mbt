@@ -8,30 +8,58 @@ pub(all) enum Locator {
   ByText(String, exact~ : Bool)
   ByAttr(String, value~ : String?)
   ByRole(String, name~ : String?)
+  ByClassName(String)
+  And(Locator, Locator)
+  Not(Locator)
+  Inside(Locator, Locator)
 }
 
 ///|
 /// Match elements by `data-testid="..."`.
-pub fn locator_test_id(id : String) -> Locator {
+pub fn Locator::test_id(id : String) -> Locator {
   ByTestId(id)
 }
 
 ///|
 /// Match elements by visible text content (`exact~ = false` matches substrings).
-pub fn locator_text(text : String, exact~ : Bool = false) -> Locator {
+pub fn Locator::text(text : String, exact~ : Bool = false) -> Locator {
   ByText(text, exact~)
 }
 
 ///|
 /// Match elements by attribute name and optional exact value.
-pub fn locator_attr(name : String, value? : String) -> Locator {
+pub fn Locator::attr(name : String, value? : String) -> Locator {
   ByAttr(name, value~)
 }
 
 ///|
 /// Match elements by ARIA `role` and optional accessible name (`aria-label` or text).
-pub fn locator_role(role : String, name? : String) -> Locator {
+pub fn Locator::role(role : String, name? : String) -> Locator {
   ByRole(role, name~)
+}
+
+///|
+/// Match elements containing CSS class token `name` in their `class` attribute.
+pub fn Locator::class_name(name : String) -> Locator {
+  ByClassName(name)
+}
+
+///|
+/// Match elements satisfying both `self` and `other` locators (`loc.and_(other)` or `Locator::and_(a, b)`).
+pub fn Locator::and_(self : Locator, other : Locator) -> Locator {
+  And(self, other)
+}
+
+///|
+/// Match elements NOT satisfying `self` (`loc.not_()` or `Locator::not_(loc)`).
+pub fn Locator::not_(self : Locator) -> Locator {
+  Not(self)
+}
+
+///|
+/// Narrow `inner` to descendants inside an element matching `container` (`Locator::inside(container, inner)`).
+pub fn Locator::inside(container : Locator, inner : Locator) -> Locator {
+  Inside(container, inner)
 }
 
 ///|
@@ -105,8 +133,68 @@ fn matches_locator(node : @Ui.RenderedNode, loc : Locator) -> Bool {
               None => true
             }
           }
+        ByClassName(cls) =>
+          match attr_of(attrs, dyn_attrs, "class") {
+            Some(c) => {
+              let mut found = false
+              for tok in c.split(" ") {
+                if tok == cls[:] {
+                  found = true
+                  break
+                }
+              }
+              found
+            }
+            None => false
+          }
+        And(a, b) => matches_locator(node, a) && matches_locator(node, b)
+        Not(inner) => !matches_locator(node, inner)
+        Inside(_, _) => false
       }
     _ => false
+  }
+}
+
+///|
+fn collect_matching_elements(
+  node : @Ui.RenderedNode,
+  loc : Locator,
+  out : Array[@Ui.RenderedNode],
+) -> Unit {
+  match loc {
+    Inside(container, inner) => {
+      let containers : Array[@Ui.RenderedNode] = []
+      collect_matching_elements(node, container, containers)
+      for c in containers {
+        match c {
+          RElement(children~, ..) =>
+            for child in children {
+              collect_matching_elements(child, inner, out)
+            }
+          _ => ()
+        }
+      }
+    }
+    _ =>
+      match node {
+        REmpty | RText(_) | RDynText(_) => ()
+        RFragment(xs) =>
+          for c in xs {
+            collect_matching_elements(c, loc, out)
+          }
+        RElement(children~, ..) => {
+          let before_len = out.length()
+          for c in children {
+            collect_matching_elements(c, loc, out)
+          }
+          if matches_locator(node, loc) {
+            match loc {
+              ByText(_, ..) => if out.length() == before_len { out.push(node) }
+              _ => out.push(node)
+            }
+          }
+        }
+      }
   }
 }
 
@@ -116,30 +204,12 @@ fn find_matching_element(
   node : @Ui.RenderedNode,
   loc : Locator,
 ) -> @Ui.RenderedNode? {
-  match node {
-    REmpty | RText(_) | RDynText(_) => None
-    RFragment(xs) => {
-      for c in xs {
-        match find_matching_element(c, loc) {
-          Some(found) => return Some(found)
-          None => ()
-        }
-      }
-      None
-    }
-    RElement(children~, ..) => {
-      for c in children {
-        match find_matching_element(c, loc) {
-          Some(found) => return Some(found)
-          None => ()
-        }
-      }
-      if matches_locator(node, loc) {
-        Some(node)
-      } else {
-        None
-      }
-    }
+  let matches : Array[@Ui.RenderedNode] = []
+  collect_matching_elements(node, loc, matches)
+  if matches.is_empty() {
+    None
+  } else {
+    Some(matches[0])
   }
 }
 
@@ -285,6 +355,41 @@ pub fn[Props, Model, Msg, R] StoryCursor::was_invalidated(
   target : @Ui.QueryTarget,
 ) -> Bool {
   self.invalidated.contains(target)
+}
+
+///|
+/// Return the names of all currently pending commands in this `StoryCursor`.
+pub fn[Props, Model, Msg, R] StoryCursor::pending_cmd_names(
+  self : StoryCursor[Props, Model, Msg, R],
+) -> Array[String] {
+  self.pending_cmds.map(cmd_payload_name)
+}
+
+///|
+/// Assert a state invariant predicate over the cursor's current `Model`.
+pub fn[Props, Model, Msg, R] StoryCursor::check(
+  self : StoryCursor[Props, Model, Msg, R],
+  invariant : (Model) -> Bool,
+  message~ : String = "StoryCursor::check invariant failed",
+) -> Unit {
+  if !invariant(self.model_val) {
+    abort(message)
+  }
+}
+
+///|
+/// Dispatch `msg` and assert a state-transition invariant `invariant(before, after)`.
+pub fn[Props, Model, Msg, R] StoryCursor::send_checked(
+  self : StoryCursor[Props, Model, Msg, R],
+  msg : Msg,
+  invariant : (Model, Model) -> Bool,
+  message~ : String = "StoryCursor::send_checked transition invariant failed",
+) -> Unit {
+  let before = self.model_val
+  self.send(msg)
+  if !invariant(before, self.model_val) {
+    abort(message)
+  }
 }
 
 ///|
@@ -475,7 +580,40 @@ pub fn[Model, Msg] TestRoot::click_text(
   self : TestRoot[Model, Msg],
   label : String,
 ) -> Unit {
-  self.fire(locator_text(label), "click")
+  self.fire(Locator::text(label), "click")
+}
+
+///|
+/// Count how many rendered elements match `loc`.
+pub fn[Model, Msg] TestRoot::count(
+  self : TestRoot[Model, Msg],
+  loc : Locator,
+) -> Int32 {
+  self.ensure_fresh()
+  let matches : Array[@Ui.RenderedNode] = []
+  collect_matching_elements(self.latest, loc, matches)
+  matches.length()
+}
+
+///|
+/// Return whether at least one rendered element matches `loc`.
+pub fn[Model, Msg] TestRoot::exists(
+  self : TestRoot[Model, Msg],
+  loc : Locator,
+) -> Bool {
+  self.count(loc) > 0
+}
+
+///|
+/// Update the mounted root component's `Props` in place without remounting and refresh the rendered view.
+pub fn[Props, Model, Msg] TestRoot::set_props(
+  self : TestRoot[Model, Msg],
+  comp : @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv],
+  props : Props,
+) -> Unit {
+  self.tree.set_props(comp, props)
+  self.latest = self.tree.render()
+  self.dirty.val = false
 }
 
 ///|

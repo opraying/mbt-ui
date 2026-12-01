@@ -25,6 +25,13 @@ pub impl Show for CmdMode with fn output(self, logger) {
 pub(all) enum QueryTarget {
   AllEntries(Int32)
   SingleEntry(Int32, String)
+  ReactivityKey(String)
+}
+
+///|
+/// Construct a `QueryTarget` invalidating every query tagged with `key`.
+pub fn QueryTarget::reactivity_key(key : String) -> QueryTarget {
+  ReactivityKey(key)
 }
 
 ///|
@@ -102,7 +109,22 @@ pub enum CmdPayload[Msg] {
 /// An issued Command instance ready to be scheduled by `UpdateCtx::run` / `UpdateStep::run_one`.
 pub struct IssuedCmd[Msg, R] {
   priv payload : CmdPayload[Msg]
+  priv skip_on_restore_flag : Bool
   priv phantom : R?
+}
+
+///|
+/// Mark an issued command so history restore skips it when replaying `init` (`Command.skipOnRestore`).
+pub fn[Msg, R] IssuedCmd::skip_on_restore(
+  self : IssuedCmd[Msg, R],
+) -> IssuedCmd[Msg, R] {
+  { payload: self.payload, skip_on_restore_flag: true, phantom: self.phantom, }
+}
+
+///|
+/// Return `true` when this issued command is marked `skipOnRestore`.
+pub fn[Msg, R] IssuedCmd::is_skip_on_restore(self : IssuedCmd[Msg, R]) -> Bool {
+  self.skip_on_restore_flag
 }
 
 ///|
@@ -113,7 +135,11 @@ pub fn[Msg, R] IssuedCmd::host_effect(
   arg~ : String = "",
   on_done~ : (String) -> Msg? = fn(_) { None },
 ) -> IssuedCmd[Msg, R] {
-  { payload: HostEffect(kind~, target~, arg~, on_done~), phantom: None, }
+  {
+    payload: HostEffect(kind~, target~, arg~, on_done~),
+    skip_on_restore_flag: false,
+    phantom: None,
+  }
 }
 
 ///|
@@ -129,7 +155,11 @@ pub fn[Msg, R] IssuedCmd::relax(
   self : IssuedCmd[Msg, NoEnv],
 ) -> IssuedCmd[Msg, R] {
   let _ = self.phantom
-  { payload: self.payload, phantom: None, }
+  {
+    payload: self.payload,
+    skip_on_restore_flag: self.skip_on_restore_flag,
+    phantom: None,
+  }
 }
 
 ///|
@@ -185,7 +215,11 @@ pub fn[A, B, R] IssuedCmd::map(
     SharedSend(slot_id~, slot_name~, msg_dyn~) =>
       SharedSend(slot_id~, slot_name~, msg_dyn~)
   }
-  { payload: mapped, phantom: self.phantom, }
+  {
+    payload: mapped,
+    skip_on_restore_flag: self.skip_on_restore_flag,
+    phantom: self.phantom,
+  }
 }
 
 ///|
@@ -195,6 +229,7 @@ pub fn[Msg, R] cmd_succeed(msg : Msg) -> IssuedCmd[Msg, R] {
     payload: InlineSync(name="succeed", group_key="succeed", mode=Concurrent, run=fn() {
       msg
     }),
+    skip_on_restore_flag: false,
     phantom: None,
   }
 }
@@ -243,6 +278,7 @@ pub fn[Args, A, R] CmdDef::issue(
         payload: InlineAsync(name=self.name, group_key=gk, mode=self.mode, run=() => {
           f(args)
         }),
+        skip_on_restore_flag: false,
         phantom: self.phantom,
       }
     None =>
@@ -252,6 +288,7 @@ pub fn[Args, A, R] CmdDef::issue(
             payload: InlineSync(name=self.name, group_key=gk, mode=self.mode, run=() => {
               f(args)
             }),
+            skip_on_restore_flag: false,
             phantom: self.phantom,
           }
         None => abort("CmdDef missing runner")
@@ -286,6 +323,7 @@ pub struct CmdService[Args, A, E, R] {
   priv ok_slot : SlotKey[A]
   priv err_slot : SlotKey[E]
   priv invalidates : ((Args) -> Array[QueryTarget])?
+  priv reactivity_keys : ((Args) -> Array[String])?
   priv optimistic : ((Args) -> Array[QueryPatch])?
   priv phantom : R?
 }
@@ -296,6 +334,7 @@ pub fn[Args, A, E, R] CmdService::make(
   key : String,
   mode~ : CmdMode = Concurrent,
   invalidates? : (Args) -> Array[QueryTarget],
+  reactivity_keys? : (Args) -> Array[String],
   optimistic? : (Args) -> Array[QueryPatch],
 ) -> CmdService[Args, A, E, R] {
   {
@@ -306,6 +345,7 @@ pub fn[Args, A, E, R] CmdService::make(
     ok_slot: SlotKey::new(),
     err_slot: SlotKey::new(),
     invalidates,
+    reactivity_keys,
     optimistic,
     phantom: None,
   }
@@ -354,9 +394,16 @@ pub fn[Args, A, E, R, Msg] CmdService::issue_match(
 ) -> IssuedCmd[Msg, R] {
   let ok_slot = self.ok_slot
   let err_slot = self.err_slot
-  let inv = match self.invalidates {
+  let inv : Array[QueryTarget] = match self.invalidates {
     Some(f) => f(args)
     None => []
+  }
+  match self.reactivity_keys {
+    Some(rf) =>
+      for rk in rf(args) {
+        inv.push(ReactivityKey(rk))
+      }
+    None => ()
   }
   let opt = match self.optimistic {
     Some(f) => f(args)
@@ -384,6 +431,7 @@ pub fn[Args, A, E, R, Msg] CmdService::issue_match(
       invalidates=inv,
       optimistic=opt,
     ),
+    skip_on_restore_flag: false,
     phantom: self.phantom,
   }
 }
@@ -453,6 +501,8 @@ pub struct CompQuery[Props, Model] {
   query_id : Int32
   query_name : String
   stale_time_ms : Int64
+  persist : Bool
+  reactivity_keys : Array[String]
   args_fn : (Props, Model) -> (String, Dyn)?
   encode_value : ((Dyn) -> Json?)?
   decode_value : ((Json) -> Dyn?)?
@@ -469,6 +519,8 @@ pub struct QueryKey[Args, A, E] {
   priv id : Int32
   priv name : String
   priv stale_time_ms : Int64
+  priv persist : Bool
+  priv reactivity_keys : Array[String]
   priv args_slot : SlotKey[Args]
   priv ok_slot : SlotKey[A]
   priv err_slot : SlotKey[E]
@@ -483,11 +535,15 @@ pub fn[Args : ToJson, A, E] QueryKey::make(
   name : String,
   stale_time_ms~ : Int64 = 0L,
   value_codec? : Codec[A],
+  persist~ : Bool = false,
+  reactivity_keys~ : ArrayView[String] = [],
 ) -> QueryKey[Args, A, E] {
   {
     id: alloc_id(),
     name,
     stale_time_ms,
+    persist,
+    reactivity_keys: reactivity_keys.to_owned(),
     args_slot: SlotKey::new(),
     ok_slot: SlotKey::new(),
     err_slot: SlotKey::new(),
@@ -602,6 +658,35 @@ pub fn[Args, A, E : Error] QueryKey::to_layer_sync(
 }
 
 ///|
+/// Attach a push-stream producer `(Args, (A) -> Unit) -> () -> Unit` as a `Layer[NoEnv]`,
+/// delivering live updates straight into the SWR query cache.
+pub fn[Args, A, E] QueryKey::to_stream_layer(
+  self : QueryKey[Args, A, E],
+  subscribe : (Args, (A) -> Unit) -> () -> Unit,
+  initial? : A,
+) -> Layer[NoEnv] {
+  let args_slot = self.args_slot
+  let ok_slot = self.ok_slot
+  Layer::single(
+    QueryHandler(
+      self.id,
+      Stream(fn(d, emit) {
+        match args_slot.unpack(d) {
+          Some(args) => {
+            match initial {
+              Some(v) => emit(Ok(ok_slot.pack(v)))
+              None => ()
+            }
+            subscribe(args, fn(v) { emit(Ok(ok_slot.pack(v))) })
+          }
+          None => abort("QueryKey::to_stream_layer args type mismatch")
+        }
+      }),
+    ),
+  )
+}
+
+///|
 /// Pack an `AsyncResult[A, E]` for deterministic `StoryCursor::set_query`.
 pub fn[Args, A, E] QueryKey::pack_result(
   self : QueryKey[Args, A, E],
@@ -650,6 +735,8 @@ pub fn[Args, A, E, Props, Model] QueryKey::slot(
     query_id: self.id,
     query_name: self.name,
     stale_time_ms: self.stale_time_ms,
+    persist: self.persist,
+    reactivity_keys: self.reactivity_keys,
     args_fn: fn(p, m) {
       match select_args(p, m) {
         Some(a) => Some((encode_args(a), args_slot.pack(a)))
@@ -725,11 +812,15 @@ pub fn[Args : ToJson, A, E : Error] BoundQuery::make(
   fetcher : async (Args) -> A raise E,
   stale_time_ms~ : Int64 = 0L,
   value_codec? : Codec[A],
+  persist~ : Bool = false,
+  reactivity_keys~ : ArrayView[String] = [],
 ) -> BoundQuery[Args, A, E] {
   let key : QueryKey[Args, A, E] = QueryKey::make(
     name,
     stale_time_ms~,
     value_codec?,
+    persist~,
+    reactivity_keys~,
   )
   let layer = key.to_layer(fetcher)
   { key, layer, }
@@ -742,14 +833,58 @@ pub fn[Args : ToJson, A, E : Error] BoundQuery::make_sync(
   fetcher : (Args) -> A raise E,
   stale_time_ms~ : Int64 = 0L,
   value_codec? : Codec[A],
+  persist~ : Bool = false,
+  reactivity_keys~ : ArrayView[String] = [],
 ) -> BoundQuery[Args, A, E] {
   let key : QueryKey[Args, A, E] = QueryKey::make(
     name,
     stale_time_ms~,
     value_codec?,
+    persist~,
+    reactivity_keys~,
   )
   let layer = key.to_layer_sync(fetcher)
   { key, layer, }
+}
+
+///|
+/// Define a live stream-backed `BoundQuery` driven by a push subscriber `(Args, (A) -> Unit) -> () -> Unit`.
+pub fn[Args : ToJson, A, E] BoundQuery::make_stream(
+  name : String,
+  subscribe : (Args, (A) -> Unit) -> () -> Unit,
+  initial? : A,
+  value_codec? : Codec[A],
+  persist~ : Bool = false,
+  reactivity_keys~ : ArrayView[String] = [],
+) -> BoundQuery[Args, A, E] {
+  let key : QueryKey[Args, A, E] = QueryKey::make(
+    name,
+    value_codec?,
+    persist~,
+    reactivity_keys~,
+  )
+  let layer = key.to_stream_layer(subscribe, initial?)
+  { key, layer, }
+}
+
+///|
+/// Define a live `BoundQuery` driven by a `PubSub[A]` broadcast channel.
+pub fn[Args : ToJson, A, E] BoundQuery::from_pubsub(
+  name : String,
+  pubsub : PubSub[A],
+  initial? : A,
+  value_codec? : Codec[A],
+  persist~ : Bool = false,
+  reactivity_keys~ : ArrayView[String] = [],
+) -> BoundQuery[Args, A, E] {
+  BoundQuery::make_stream(
+    name,
+    fn(_args, emit) { pubsub.subscribe_sync(emit) },
+    initial?,
+    value_codec?,
+    persist~,
+    reactivity_keys~,
+  )
 }
 
 ///|
@@ -846,11 +981,32 @@ pub fn[Props, Model, A, E] QuerySlot::name(
 }
 
 ///|
+/// Information about a navigation attempt intercepted by `router_blocked_on_sub`.
+#derive(Eq, Debug)
+pub(all) struct BlockedAttempt {
+  kind : String
+  url : String
+}
+
+///|
+/// A settled navigation event emitted by `router_settled_sub` (`Router.Settled`).
+#derive(Eq, Debug)
+pub(all) struct SettledNav {
+  url : String
+  from : String
+  index : Int32
+  quiet : Bool
+  scroll : Bool
+}
+
+///|
 /// Internal subscription runner kind.
 pub enum SubKind[Msg] {
   SyncSub(((Msg) -> Unit) -> () -> Unit)
   AsyncSub(async ((Msg) -> Unit) -> Unit)
   RouterSub((String) -> Msg?)
+  RouterBlockedSub((BlockedAttempt) -> Msg?)
+  RouterSettledSub((SettledNav) -> Msg)
 }
 
 ///|
@@ -945,6 +1101,15 @@ pub fn[A, B, R] SubItem::map(
           None => None
         }
       })
+    RouterBlockedSub(on_blocked) =>
+      RouterBlockedSub(fn(att) {
+        match on_blocked(att) {
+          Some(a) => Some(f(a))
+          None => None
+        }
+      })
+    RouterSettledSub(on_settled) =>
+      RouterSettledSub(fn(nav) { f(on_settled(nav)) })
   }
   { key: self.key, kind: mapped, phantom: self.phantom, }
 }

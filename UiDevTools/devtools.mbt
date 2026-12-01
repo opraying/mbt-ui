@@ -1,4 +1,4 @@
-/// - **Overlay**: schema — Pure-MoonBit Model JSON structural diff and MountedTree causal Inspector.
+/// - **Overlay**: schema — Pure-MoonBit Model JSON structural diff, time-travel ring buffer, pause/resume, exclusion filters, and MountedTree causal Inspector.
 
 ///|
 /// Structural JSON difference kind emitted by `diff_json`.
@@ -125,17 +125,147 @@ pub fn diff_json(before : Json, after : Json) -> Array[DiffEntry] {
 }
 
 ///|
-/// Pure-MoonBit DevTools inspector attached to a live `@Ui.MountedTree`.
-pub struct Inspector[Model, Msg] {
-  priv tree : @Ui.MountedTree[Model, Msg]
+/// Component or subtree exclusion filter suppressing noisy components from DevTools history and logs.
+#derive(Eq, Debug)
+pub(all) enum Exclusion {
+  ComponentName(String)
+  PathExact(String)
+  SubtreePrefix(String)
 }
 
 ///|
-/// Attach a read-only `Inspector` to a mounted component tree.
+/// Construct an `Exclusion` matching events from a component named `name`.
+pub fn Exclusion::component_name(name : String) -> Exclusion {
+  ComponentName(name)
+}
+
+///|
+/// Construct an `Exclusion` matching events at exact instance `path`.
+pub fn Exclusion::path_exact(path : String) -> Exclusion {
+  PathExact(path)
+}
+
+///|
+/// Construct an `Exclusion` matching events at or under instance path prefix `prefix`.
+pub fn Exclusion::subtree_prefix(prefix : String) -> Exclusion {
+  SubtreePrefix(prefix)
+}
+
+///|
+/// Return whether this `Exclusion` matches an entry with `(path, detail)`.
+pub fn Exclusion::matches(
+  self : Exclusion,
+  path : String,
+  detail : String,
+) -> Bool {
+  match self {
+    ComponentName(name) => detail == name
+    PathExact(p) => path == p
+    SubtreePrefix(prefix) =>
+      path == prefix || path.has_prefix(prefix + "/") || path.has_prefix(prefix)
+  }
+}
+
+///|
+/// Recorded time-travel snapshot stored inside `Inspector`'s bounded ring buffer.
+#derive(Eq, Debug)
+pub(all) struct HistoryEntry {
+  seq : Int32
+  path : String
+  kind : String
+  detail : String
+  snapshot : Json
+}
+
+///|
+fn is_excluded(
+  exclusions : Array[Exclusion],
+  path : String,
+  detail : String,
+) -> Bool {
+  for ex in exclusions {
+    if ex.matches(path, detail) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Pure-MoonBit DevTools inspector attached to a live `@Ui.MountedTree`,
+/// providing structural diffs, causal logs, exclusion filters, pause/resume,
+/// and a bounded time-travel history ring buffer over `Codec[Model]` JSON snapshots.
+pub struct Inspector[Model, Msg] {
+  priv tree : @Ui.MountedTree[Model, Msg]
+  priv capacity : Int32
+  priv history_buf : Array[HistoryEntry]
+  priv exclusions : Array[Exclusion]
+  priv paused_ref : Ref[Bool]
+  priv scrubbing_ref : Ref[Bool]
+  priv cursor_ref : Ref[Int32]
+  priv next_seq_ref : Ref[Int32]
+  priv detach_fn : () -> Unit
+}
+
+///|
+/// Attach a DevTools `Inspector` to a mounted component tree with an optional ring-buffer `capacity`
+/// and component/subtree `exclusions`. Captures an initial snapshot at index `0`.
 pub fn[Model, Msg] Inspector::attach(
   tree : @Ui.MountedTree[Model, Msg],
+  capacity~ : Int32 = 64,
+  exclusions~ : ArrayView[Exclusion] = [],
 ) -> Inspector[Model, Msg] {
-  { tree, }
+  let cap = if capacity < 1 { 1 } else { capacity }
+  let history_buf : Array[HistoryEntry] = []
+  let ex_arr : Array[Exclusion] = exclusions.to_owned()
+  let paused_ref = Ref(false)
+  let scrubbing_ref = Ref(false)
+  let cursor_ref = Ref(0)
+  let next_seq_ref = Ref(1)
+  history_buf.push({
+    seq: 0,
+    path: "root",
+    kind: "init",
+    detail: "attach",
+    snapshot: tree.export_state_json(),
+  })
+  let push_entry = fn(path : String, kind : String, detail : String) {
+    if paused_ref.val || scrubbing_ref.val {
+      return
+    }
+    if is_excluded(ex_arr, path, detail) {
+      return
+    }
+    let seq = next_seq_ref.val
+    next_seq_ref.val = seq + 1
+    history_buf.push({
+      seq,
+      path,
+      kind,
+      detail,
+      snapshot: tree.export_state_json(),
+    })
+    while history_buf.length() > cap {
+      ignore(history_buf.remove(0))
+    }
+    cursor_ref.val = history_buf.length() - 1
+  }
+  let detach_fn = tree
+    .runtime()
+    .add_lifecycle_listener(fn(entry) {
+      push_entry(entry.path, entry.kind, entry.detail)
+    })
+  {
+    tree,
+    capacity: cap,
+    history_buf,
+    exclusions: ex_arr,
+    paused_ref,
+    scrubbing_ref,
+    cursor_ref,
+    next_seq_ref,
+    detach_fn,
+  }
 }
 
 ///|
@@ -164,7 +294,131 @@ pub fn[Model, Msg] Inspector::log_entries(
 }
 
 ///|
+/// Return causal `MessageLogEntry` records excluding entries matched by configured `Exclusion` filters.
+pub fn[Model, Msg] Inspector::filtered_log_entries(
+  self : Inspector[Model, Msg],
+) -> Array[@Ui.MessageLogEntry] {
+  let out : Array[@Ui.MessageLogEntry] = []
+  for entry in self.tree.runtime().log_entries() {
+    if !is_excluded(self.exclusions, entry.path, entry.detail) {
+      out.push(entry)
+    }
+  }
+  out
+}
+
+///|
 /// Return the number of causal `MessageLogEntry` records observed so far.
 pub fn[Model, Msg] Inspector::log_count(self : Inspector[Model, Msg]) -> Int32 {
   self.tree.runtime().log_count()
+}
+
+///|
+/// Return the number of snapshots currently stored in the time-travel history ring buffer.
+pub fn[Model, Msg] Inspector::history_len(
+  self : Inspector[Model, Msg],
+) -> Int32 {
+  self.history_buf.length()
+}
+
+///|
+/// Return the current time-travel cursor index within `0 ..< history_len()`.
+pub fn[Model, Msg] Inspector::history_index(
+  self : Inspector[Model, Msg],
+) -> Int32 {
+  self.cursor_ref.val
+}
+
+///|
+/// Read the `HistoryEntry` at ring-buffer `index`, if in bounds.
+pub fn[Model, Msg] Inspector::history_entry(
+  self : Inspector[Model, Msg],
+  index : Int32,
+) -> HistoryEntry? {
+  if index >= 0 && index < self.history_buf.length() {
+    Some(self.history_buf[index])
+  } else {
+    None
+  }
+}
+
+///|
+/// Return a copy of all snapshots currently retained in the ring buffer.
+pub fn[Model, Msg] Inspector::history(
+  self : Inspector[Model, Msg],
+) -> Array[HistoryEntry] {
+  self.history_buf.copy()
+}
+
+///|
+/// Append an explicit checkpoint snapshot to the history ring buffer (respecting `capacity`).
+pub fn[Model, Msg] Inspector::record_snapshot(
+  self : Inspector[Model, Msg],
+  label~ : String = "manual",
+) -> Unit {
+  let seq = self.next_seq_ref.val
+  self.next_seq_ref.val = seq + 1
+  self.history_buf.push({
+    seq,
+    path: "root",
+    kind: "manual",
+    detail: label,
+    snapshot: self.tree.export_state_json(),
+  })
+  while self.history_buf.length() > self.capacity {
+    ignore(self.history_buf.remove(0))
+  }
+  self.cursor_ref.val = self.history_buf.length() - 1
+}
+
+///|
+/// Time-travel the mounted tree back (or forward) to ring-buffer `index` using its `Codec[Model]` JSON snapshot.
+/// Returns `true` when `index` is valid and the tree state was restored.
+pub fn[Model, Msg] Inspector::scrub_to(
+  self : Inspector[Model, Msg],
+  index : Int32,
+) -> Bool {
+  if index < 0 || index >= self.history_buf.length() {
+    return false
+  }
+  self.scrubbing_ref.val = true
+  let ok = self.tree.restore_state_json(self.history_buf[index].snapshot)
+  self.scrubbing_ref.val = false
+  if ok {
+    self.cursor_ref.val = index
+  }
+  ok
+}
+
+///|
+/// Pause automatic history recording until `resume()` is called.
+pub fn[Model, Msg] Inspector::pause(self : Inspector[Model, Msg]) -> Unit {
+  self.paused_ref.val = true
+}
+
+///|
+/// Resume automatic history recording after `pause()`.
+pub fn[Model, Msg] Inspector::resume_(self : Inspector[Model, Msg]) -> Unit {
+  self.paused_ref.val = false
+}
+
+///|
+/// Return whether automatic history recording is currently paused.
+pub fn[Model, Msg] Inspector::is_paused(self : Inspector[Model, Msg]) -> Bool {
+  self.paused_ref.val
+}
+
+///|
+/// Add a component or subtree `Exclusion` filter to this inspector.
+pub fn[Model, Msg] Inspector::add_exclusion(
+  self : Inspector[Model, Msg],
+  exclusion : Exclusion,
+) -> Unit {
+  self.exclusions.push(exclusion)
+}
+
+///|
+/// Detach this inspector from the mounted tree's lifecycle notifications.
+pub fn[Model, Msg] Inspector::detach(self : Inspector[Model, Msg]) -> Unit {
+  (self.detach_fn)()
 }

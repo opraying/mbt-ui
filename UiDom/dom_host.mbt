@@ -1096,7 +1096,7 @@ pub fn[Props, Model, Msg] mount_in_element(
   }
   rt.set_host_effect_handler(fn(kind, target, arg) {
     match kind {
-      "html_focus" =>
+      "focus" =>
         match refs.get(target) {
           Some(el) => {
             ignore(
@@ -1108,7 +1108,7 @@ pub fn[Props, Model, Msg] mount_in_element(
           }
           None => "false"
         }
-      "html_blur" =>
+      "blur" =>
         match refs.get(target) {
           Some(el) => {
             ignore(
@@ -1120,7 +1120,7 @@ pub fn[Props, Model, Msg] mount_in_element(
           }
           None => "false"
         }
-      "html_measure" =>
+      "measure" =>
         match refs.get(target) {
           Some(el) =>
             try {
