@@ -151,6 +151,110 @@ pub fn[Props, S, InMsg, U : Eq] ViewCtx::read_shared_select(
 }
 
 ///|
+/// Read-only view of ancestor `SharedSlot` values passed to query argument selectors (`#11288`).
+pub struct SharedReads {
+  priv env : Map[Int32, SharedProviderEntry]
+}
+
+///|
+/// Read the current value of `slot` from the enclosing shared providers (or `slot.default_value()`).
+pub fn[S, InMsg] SharedReads::read(
+  self : SharedReads,
+  slot : SharedSlot[S, InMsg],
+) -> S {
+  match self.env.get(slot.id) {
+    Some(entry) =>
+      match slot.state_slot.unpack(entry.sig_dyn) {
+        Some(sig) => sig.get()
+        None => slot.default_val
+      }
+    None => slot.default_val
+  }
+}
+
+///|
+/// Observe an `Eq`-pruned projection of `slot` inside a query argument selector.
+pub fn[S, InMsg, U : Eq] SharedReads::read_select(
+  self : SharedReads,
+  slot : SharedSlot[S, InMsg],
+  project : (S) -> U,
+) -> U {
+  match self.env.get(slot.id) {
+    Some(entry) =>
+      match slot.state_slot.unpack(entry.sig_dyn) {
+        Some(sig) => sig.select(project)
+        None => project(slot.default_val)
+      }
+    None => project(slot.default_val)
+  }
+}
+
+///|
+/// Headless shared-state provider entry attached to a host component via `UiComp::with_providers` (`#11390`).
+pub struct ProviderEntry[HostProps, HostModel, R] {
+  priv name : String
+  priv mount_provider : (
+    HostProps,
+    HostModel,
+    RuntimeContext,
+    String,
+    Map[Int32, SharedProviderEntry],
+  ) -> (
+    ChildInstance,
+    Map[Int32, SharedProviderEntry],
+    (HostProps, HostModel) -> Unit,
+  )
+  priv phantom : R?
+}
+
+///|
+/// Declare a headless shared-state provider whose props derive from the host's `(HostProps, HostModel)`.
+pub fn[PProps, PModel, PMsg, R, HostProps, HostModel] ProviderEntry::make(
+  comp : UiComp[PProps, PModel, PMsg, R],
+  props~ : (HostProps, HostModel) -> PProps,
+) -> ProviderEntry[HostProps, HostModel, R] {
+  {
+    name: comp.name,
+    mount_provider: fn(host_props, host_model, rt, host_path, base_shared) {
+      let init_p = props(host_props, host_model)
+      let prev_shared = rt.current_shared
+      rt.current_shared = base_shared
+      let path = host_path + "/~provider:" + comp.name
+      let (inst, exposed_shared) = mount_comp_instance_with_shared(
+        comp,
+        comp.props_slot.pack(init_p),
+        None,
+        rt,
+        path,
+      )
+      rt.current_shared = prev_shared
+      let update_from_host = fn(hp : HostProps, hm : HostModel) {
+        (inst.update_props)(comp.props_slot.pack(props(hp, hm)))
+      }
+      (inst, exposed_shared, update_from_host)
+    },
+    phantom: None,
+  }
+}
+
+///|
+/// Declare a `Unit`-props headless shared-state provider for `UiComp::with_providers`.
+pub fn[PModel, PMsg, R, HostProps, HostModel] ProviderEntry::unit(
+  comp : UiComp[Unit, PModel, PMsg, R],
+) -> ProviderEntry[HostProps, HostModel, R] {
+  ProviderEntry::make(comp, props=fn(_, _) { () })
+}
+
+///|
+/// Widen a requirement-free `ProviderEntry` (`NoEnv`) into a host requiring `R`.
+pub fn[HostProps, HostModel, R] ProviderEntry::relax(
+  self : ProviderEntry[HostProps, HostModel, NoEnv],
+) -> ProviderEntry[HostProps, HostModel, R] {
+  let _ = self.phantom
+  { name: self.name, mount_provider: self.mount_provider, phantom: None, }
+}
+
+///|
 /// Seed a root-level `SharedSlot` directly into `RuntimeContext` (used by `UiTesting` isolated scenes).
 /// Returns the live `Signal[S]` whose writes update descendants and mark the tree dirty.
 pub fn[S, InMsg] RuntimeContext::provide_shared(

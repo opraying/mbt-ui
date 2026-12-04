@@ -64,22 +64,26 @@ pub fn QueryStore::keys(self : QueryStore) -> Array[String] {
 }
 
 ///|
-/// Configuration for `QueryPersistence` (`prefix`, `max_age_ms`, and schema `version`).
+/// Configuration for `QueryPersistence` (`prefix`, `max_age_ms`, `version`, and `batch_writes`).
 #derive(Eq, Debug)
 pub(all) struct QueryPersistenceConfig {
   prefix : String
   max_age_ms : Int64
   version : String?
+  batch_writes : Bool
 }
 
 ///|
 /// Construct a `QueryPersistenceConfig` with default 24-hour `max_age_ms`.
+/// When `batch_writes` is `true`, saves buffer until `RuntimeContext::flush_persisted_queries`,
+/// app hide (`RuntimeContext::set_visible(false)`), or `MountedTree::dispose` (`#11212`).
 pub fn QueryPersistenceConfig::make(
   prefix~ : String,
   max_age_ms~ : Int64 = 86_400_000L,
   version? : String,
+  batch_writes~ : Bool = false,
 ) -> QueryPersistenceConfig {
-  { prefix, max_age_ms, version, }
+  { prefix, max_age_ms, version, batch_writes, }
 }
 
 ///|
@@ -136,6 +140,7 @@ priv struct QueryPersistenceState {
   store : QueryStore
   config : QueryPersistenceConfig
   saved : Map[String, PersistedEnvelope]
+  dirty : Map[String, PersistedEnvelope]
 }
 
 ///|
@@ -180,7 +185,7 @@ fn QueryPersistenceState::load(
         }
     }
   }
-  { store, config, saved, }
+  { store, config, saved, dirty: Map([]), }
 }
 
 ///|
@@ -204,7 +209,19 @@ fn QueryPersistenceState::drop_entry(
 ) -> Unit {
   let k = persistence_storage_key(self.config.prefix, query_name, args_str)
   self.saved.remove(k)
+  self.dirty.remove(k)
   self.store.remove(k)
+}
+
+///|
+fn QueryPersistenceState::flush(self : QueryPersistenceState) -> Unit {
+  if self.dirty.is_empty() {
+    return
+  }
+  for k, env in self.dirty {
+    self.store.set(k, encode_persisted_envelope(env))
+  }
+  self.dirty.clear()
 }
 
 ///|
@@ -214,6 +231,7 @@ fn QueryPersistenceState::save_success(
   args_str : String,
   value : Json,
   timestamp : Int64,
+  immediate : Bool,
 ) -> Unit {
   let k = persistence_storage_key(self.config.prefix, query_name, args_str)
   let env : PersistedEnvelope = {
@@ -223,7 +241,12 @@ fn QueryPersistenceState::save_success(
     saved_at: @async.now(),
   }
   self.saved[k] = env
-  self.store.set(k, encode_persisted_envelope(env))
+  if !self.config.batch_writes || immediate {
+    self.dirty.remove(k)
+    self.store.set(k, encode_persisted_envelope(env))
+  } else {
+    self.dirty[k] = env
+  }
 }
 
 ///|

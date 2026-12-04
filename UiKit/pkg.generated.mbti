@@ -7,6 +7,12 @@ import {
 }
 
 // Values
+pub const TOAST_DEFAULT_SWIPE_DISTANCE : Double = 40.0
+
+pub const TOAST_DEFAULT_SWIPE_VELOCITY : Double = 0.5
+
+pub const TOAST_MIN_VELOCITY_DISTANCE : Double = 10.0
+
 pub fn[Props, Msg, R] accordion(@Ui.ViewCtx[Props], view~ : (AccordionParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] accordion_item(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, disabled? : Bool, view~ : (CollapsibleParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
@@ -35,9 +41,9 @@ pub fn[Props, Msg, R] date_field(@Ui.ViewCtx[Props], value~ : CalendarDate, on_c
 
 pub fn detect_swipe(Double, Double, threshold? : Double) -> SwipeDirection?
 
-pub fn[Props, Msg, R] dialog(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, modal? : Bool, top_layer? : Bool, view~ : (DialogParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+pub fn[Props, Msg, R] dialog(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, modal? : Bool, top_layer? : Bool, parent_open? : Bool, nested? : Bool, nested_open_count? : Int32, view~ : (DialogParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
-pub fn[Props, Msg, R] drawer(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, side? : DrawerSide, modal? : Bool, view~ : (DrawerParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+pub fn[Props, Msg, R] drawer(@Ui.ViewCtx[Props], open~ : Bool, on_open_change~ : (Bool) -> Msg, side? : DrawerSide, modal? : Bool, parent_open? : Bool, nested? : Bool, nested_open_count? : Int32, view~ : (DrawerParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn drawer_should_dismiss(DrawerSide, Double, Double, threshold? : Double) -> Bool
 
@@ -50,6 +56,8 @@ pub fn[Props, Msg, R] input(@Ui.ViewCtx[Props], value~ : String, on_update? : (S
 pub fn[Props, Msg, R] menu(@Ui.ViewCtx[Props], open~ : Bool, items~ : ArrayView[(String, Bool)], active_index? : Int32, on_open_change~ : (Bool) -> Msg, on_active_change~ : (Int32) -> Msg, on_select~ : (String) -> Msg, view~ : (MenuParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] meter(@Ui.ViewCtx[Props], value~ : Double, min? : Double, max? : Double, low? : Double, high? : Double, optimum? : Double, view~ : (MeterParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
+pub fn nested_overlay_stacked(parent_open~ : Bool, self_open~ : Bool, nested? : Bool) -> Bool
 
 pub fn[Props, Msg, R] number_field(@Ui.ViewCtx[Props], value~ : Double, on_change~ : (Double) -> Msg, step? : Double, min? : Double, max? : Double, disabled? : Bool, view~ : (NumberFieldParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
@@ -79,6 +87,8 @@ pub fn[Props, Msg, R] separator(@Ui.ViewCtx[Props], orientation? : String, decor
 
 pub fn[Props, Msg, R] slider(@Ui.ViewCtx[Props], value~ : Double, on_change~ : (Double) -> Msg, min? : Double, max? : Double, step? : Double, view~ : (SliderParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
+pub fn[Props, Msg, R] sortable_group(@Ui.ViewCtx[Props], state~ : SortableGroupState, on_state_change~ : (SortableGroupState, SortableMove?) -> Msg, view~ : (SortableGroupParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+
 pub fn[Props, Msg, R] sortable_list(@Ui.ViewCtx[Props], state~ : SortableListState, on_state_change~ : (SortableListState) -> Msg, view~ : (SortableListParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] switch(@Ui.ViewCtx[Props], checked~ : Bool, on_toggle~ : (Bool) -> Msg, disabled? : Bool, view~ : (SwitchParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
@@ -89,7 +99,7 @@ pub fn[Props, Msg, R] time_field(@Ui.ViewCtx[Props], value~ : TimeOfDay, on_chan
 
 pub fn[Msg, R] toast_item(@Ui.ViewBuilder[Msg, R], ToastItem) -> @Ui.ViewBuilder[Msg, R]
 
-pub fn[Props, Msg, R] toast_provider(@Ui.ViewCtx[Props], state~ : ToastQueueState, on_dismiss~ : (String) -> Msg, view~ : (ToastProviderParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
+pub fn[Props, Msg, R] toast_provider(@Ui.ViewCtx[Props], state~ : ToastQueueState, on_dismiss~ : (String) -> Msg, swipe_distance? : Double, swipe_velocity? : Double, view~ : (ToastProviderParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
 pub fn[Props, Msg, R] toggle(@Ui.ViewCtx[Props], pressed~ : Bool, on_pressed_change~ : (Bool) -> Msg, disabled? : Bool, view~ : (ToggleParts[Msg, R]) -> @Ui.ViewNode[Msg, R]) -> @Ui.ViewNode[Msg, R]
 
@@ -214,6 +224,9 @@ pub struct DialogParts[Msg, R] {
 pub fn[Msg, R] DialogParts::backdrop(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] DialogParts::close(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] DialogParts::description(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] DialogParts::is_nested(Self[Msg, R]) -> Bool
+pub fn[Msg, R] DialogParts::is_stacked(Self[Msg, R]) -> Bool
+pub fn[Msg, R] DialogParts::nested_open_count(Self[Msg, R]) -> Int32
 pub fn[Msg, R] DialogParts::popup(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] DialogParts::portal(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
 pub fn[Msg, R] DialogParts::title(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
@@ -245,6 +258,9 @@ pub struct DrawerParts[Msg, R] {
 pub fn[Msg, R] DrawerParts::backdrop(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] DrawerParts::close(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] DrawerParts::description(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] DrawerParts::is_nested(Self[Msg, R]) -> Bool
+pub fn[Msg, R] DrawerParts::is_stacked(Self[Msg, R]) -> Bool
+pub fn[Msg, R] DrawerParts::nested_open_count(Self[Msg, R]) -> Int32
 pub fn[Msg, R] DrawerParts::popup(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] DrawerParts::portal(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]?
 pub fn[Msg, R] DrawerParts::title(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
@@ -360,6 +376,30 @@ pub struct SliderParts[Msg, R] {
 }
 pub fn[Msg, R] SliderParts::thumb(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 
+pub struct SortableGroupParts[Msg, R] {
+  // private fields
+}
+pub fn[Msg, R] SortableGroupParts::handle(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] SortableGroupParts::item(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] SortableGroupParts::list(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] SortableGroupParts::root(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
+
+#derive(Eq, @debug.Debug)
+pub struct SortableGroupState {
+  // private fields
+}
+pub fn SortableGroupState::active_id(Self) -> String?
+pub fn SortableGroupState::cancel_drag(Self) -> Self
+pub fn SortableGroupState::drag_over(Self, String, Int32) -> Self
+pub fn SortableGroupState::drop(Self) -> (Self, SortableMove?)
+pub fn SortableGroupState::handle_key(Self, String, String) -> (Self, SortableMove?, Bool)
+pub fn SortableGroupState::list_items(Self, String) -> Array[String]
+pub fn SortableGroupState::lists(Self) -> Array[(String, Array[String])]
+pub fn SortableGroupState::make(ArrayView[(String, Array[String])], horizontal? : Bool) -> Self
+pub fn SortableGroupState::move_item(Self, String, String, Int32) -> (Self, SortableMove?)
+pub fn SortableGroupState::start_drag(Self, String) -> Self
+pub fn SortableGroupState::target_place(Self) -> SortablePlace?
+
 pub struct SortableListParts[Msg, R] {
   // private fields
 }
@@ -381,7 +421,24 @@ pub fn SortableListState::keyboard_grabbed(Self) -> Int32?
 pub fn SortableListState::make(ArrayView[String]) -> Self
 pub fn SortableListState::move_item(Self, Int32, Int32) -> Self
 pub fn SortableListState::over_index(Self) -> Int32?
+pub fn SortableListState::pointer_cancel(Self) -> Self
+pub fn SortableListState::pointer_down(Self, Int32) -> Self
+pub fn SortableListState::pointer_move(Self, Int32) -> Self
+pub fn SortableListState::pointer_up(Self) -> Self
 pub fn SortableListState::start_drag(Self, Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SortableMove {
+  id : String
+  from : SortablePlace
+  to : SortablePlace
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SortablePlace {
+  list : String
+  index : Int32
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SwipeDirection {
@@ -432,6 +489,8 @@ pub struct ToastProviderParts[Msg, R] {
   // private fields
 }
 pub fn[Msg, R] ToastProviderParts::dismiss_button(Self[Msg, R], @Ui.ViewBuilder[Msg, R], String) -> @Ui.ViewBuilder[Msg, R]
+pub fn[Msg, R] ToastProviderParts::swipe_distance(Self[Msg, R]) -> Double
+pub fn[Msg, R] ToastProviderParts::swipe_velocity(Self[Msg, R]) -> Double
 pub fn[Msg, R] ToastProviderParts::toast(Self[Msg, R], @Ui.ViewBuilder[Msg, R], QueuedToast) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] ToastProviderParts::viewport(Self[Msg, R], @Ui.ViewBuilder[Msg, R]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Msg, R] ToastProviderParts::visible(Self[Msg, R]) -> Array[QueuedToast]
@@ -442,7 +501,7 @@ pub struct ToastQueueState {
 }
 pub fn ToastQueueState::clear(Self) -> Self
 pub fn ToastQueueState::dismiss(Self, String, now_ms? : Int64) -> Self
-pub fn ToastQueueState::dismiss_by_swipe(Self, String, Double, Double, direction? : SwipeDirection, threshold? : Double, now_ms? : Int64) -> Self
+pub fn ToastQueueState::dismiss_by_swipe(Self, String, Double, Double, direction? : SwipeDirection, threshold? : Double, swipe_distance? : Double, swipe_velocity? : Double, velocity? : Double, now_ms? : Int64) -> Self
 pub fn ToastQueueState::empty(max_visible? : Int32) -> Self
 pub fn ToastQueueState::enqueue(Self, String, description? : String, duration_ms? : Int64, urgent? : Bool, now_ms? : Int64) -> (Self, String)
 pub fn ToastQueueState::pause_all(Self, now_ms? : Int64) -> Self

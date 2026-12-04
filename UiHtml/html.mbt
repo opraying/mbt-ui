@@ -24,6 +24,7 @@ pub fn[Props, Model, Msg, R] component(
   subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]],
   queries? : ArrayView[@Ui.CompQuery[Props, Model]],
   shares? : ArrayView[@Ui.SharedBinding[Model, Msg]],
+  children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]],
   props_eq? : (Props, Props) -> Bool,
   model_codec? : @Ui.Codec[Model],
 ) -> @Ui.UiComp[Props, Model, Msg, R] {
@@ -35,13 +36,14 @@ pub fn[Props, Model, Msg, R] component(
     subscriptions?,
     queries?,
     shares?,
+    children?,
     props_eq?,
     model_codec?,
   )
 }
 
 ///|
-/// Build an event-emitting HTML component (`UiEmitComp`) for parent `ViewCtx::child_on`.
+/// Build an event-emitting HTML component (`UiEmitComp`) for parent `ViewCtx::child_on` or `UiEmitComp::bind_child*`.
 pub fn[Props, Model, Msg, Ev, R] emit_component(
   name : String,
   init~ : (@Ui.EmitInitCtx[Props, Model, Msg, Ev, R]) -> @Ui.EmitStep[
@@ -60,6 +62,7 @@ pub fn[Props, Model, Msg, Ev, R] emit_component(
   subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]],
   queries? : ArrayView[@Ui.CompQuery[Props, Model]],
   shares? : ArrayView[@Ui.SharedBinding[Model, Msg]],
+  children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]],
   props_eq? : (Props, Props) -> Bool,
   model_codec? : @Ui.Codec[Model],
 ) -> @Ui.UiEmitComp[Props, Model, Msg, Ev, R] {
@@ -71,6 +74,7 @@ pub fn[Props, Model, Msg, Ev, R] emit_component(
     subscriptions?,
     queries?,
     shares?,
+    children?,
     props_eq?,
     model_codec?,
   )

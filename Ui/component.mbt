@@ -338,6 +338,8 @@ pub struct UiComp[Props, Model, Msg, R] {
   priv subs_fn : ((Model, Props) -> Array[SubItem[Msg, R]])?
   priv queries : Array[CompQuery[Props, Model]]
   priv shares : Array[SharedBinding[Model, Msg]]
+  priv children : Array[CompChild[Props, Model, Msg, R]]
+  priv providers : Array[ProviderEntry[Props, Model, R]]
   priv props_eq : ((Props, Props) -> Bool)?
   priv model_codec : Codec[Model]?
   priv layers : Array[LayerEntry]
@@ -357,6 +359,7 @@ pub fn[Props, Model, Msg, R] UiComp::make(
   subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]],
   queries? : ArrayView[CompQuery[Props, Model]],
   shares? : ArrayView[SharedBinding[Model, Msg]],
+  children? : ArrayView[CompChild[Props, Model, Msg, R]],
   props_eq? : (Props, Props) -> Bool,
   model_codec? : Codec[Model],
 ) -> UiComp[Props, Model, Msg, R] {
@@ -376,6 +379,14 @@ pub fn[Props, Model, Msg, R] UiComp::make(
       }
     None => ()
   }
+  let ch : Array[CompChild[Props, Model, Msg, R]] = []
+  match children {
+    Some(list) =>
+      for c in list {
+        ch.push(c)
+      }
+    None => ()
+  }
   {
     name,
     init_fn: init,
@@ -384,6 +395,8 @@ pub fn[Props, Model, Msg, R] UiComp::make(
     subs_fn: subscriptions,
     queries: qs,
     shares: sh,
+    children: ch,
+    providers: [],
     props_eq,
     model_codec,
     layers: [],
@@ -392,6 +405,35 @@ pub fn[Props, Model, Msg, R] UiComp::make(
     msg_slot: SlotKey::new(),
     phantom: None,
   }
+}
+
+///|
+/// Attach headless shared-state provider components to this host component (`Component.withProviders`, `#11390`).
+/// Providers start in order before the host renders; earlier providers are visible to later providers,
+/// to the host itself, and to all descendants. Reapplying `with_providers` prepends outer providers first.
+pub fn[Props, Model, Msg, R] UiComp::with_providers(
+  self : UiComp[Props, Model, Msg, R],
+  providers : ArrayView[ProviderEntry[Props, Model, R]],
+) -> UiComp[Props, Model, Msg, R] {
+  let combined : Array[ProviderEntry[Props, Model, R]] = Array(
+    capacity=providers.length() + self.providers.length(),
+  )
+  let seen : Map[String, Bool] = Map([])
+  for p in providers {
+    if seen.contains(p.name) {
+      abort("UiComp::with_providers: two providers are named " + p.name)
+    }
+    seen[p.name] = true
+    combined.push(p)
+  }
+  for p in self.providers {
+    if seen.contains(p.name) {
+      abort("UiComp::with_providers: two providers are named " + p.name)
+    }
+    seen[p.name] = true
+    combined.push(p)
+  }
+  { ..self, providers: combined, }
 }
 
 ///|
@@ -466,6 +508,12 @@ pub fn[Props, Model, Msg, R] UiComp::provide(
     },
     queries: self.queries,
     shares: self.shares,
+    children: self.children.map(fn(c) {
+      { name: c.name, eval: c.eval, phantom: None, }
+    }),
+    providers: self.providers.map(fn(p) {
+      { name: p.name, mount_provider: p.mount_provider, phantom: None, }
+    }),
     props_eq: self.props_eq,
     model_codec: self.model_codec,
     layers: merged,
@@ -549,14 +597,9 @@ pub fn[Props, Model, Msg, R] UiComp::run_view(
   let h : ViewCtx[Props] = {
     props_val: props,
     instance_path,
-    keep_alive_mode: false,
-    keep_alive_scope_id: None,
     queries_map,
     running_cmds: Map([]),
-    signal_reads: [],
     shared_env: Map([]),
-    evictors: [],
-    scoped_evictors: Map([]),
   }
   (self.view_fn)(h, model)
 }
@@ -568,21 +611,14 @@ fn[Props, Model, Msg, R] UiComp::run_view_internal(
   model : Model,
   queries_map : Map[String, Dyn],
   shared_env : Map[Int32, SharedProviderEntry],
-  evictors : Array[(String) -> Bool],
-  scoped_evictors : Map[Int32, (String) -> Bool],
   instance_path~ : String = "root",
 ) -> ViewNode[Msg, R] {
   let h : ViewCtx[Props] = {
     props_val: props,
     instance_path,
-    keep_alive_mode: false,
-    keep_alive_scope_id: None,
     queries_map,
     running_cmds: Map([]),
-    signal_reads: [],
     shared_env,
-    evictors,
-    scoped_evictors,
   }
   (self.view_fn)(h, model)
 }
@@ -607,6 +643,7 @@ pub struct UiEmitComp[Props, Model, Msg, Ev, R] {
   priv subs_fn : ((Model, Props) -> Array[SubItem[Msg, R]])?
   priv queries : Array[CompQuery[Props, Model]]
   priv shares : Array[SharedBinding[Model, Msg]]
+  priv children : Array[CompChild[Props, Model, Msg, R]]
   priv props_eq : ((Props, Props) -> Bool)?
   priv model_codec : Codec[Model]?
   priv layers : Array[LayerEntry]
@@ -630,6 +667,7 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(
   subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]],
   queries? : ArrayView[CompQuery[Props, Model]],
   shares? : ArrayView[SharedBinding[Model, Msg]],
+  children? : ArrayView[CompChild[Props, Model, Msg, R]],
   props_eq? : (Props, Props) -> Bool,
   model_codec? : Codec[Model],
 ) -> UiEmitComp[Props, Model, Msg, Ev, R] {
@@ -649,6 +687,14 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(
       }
     None => ()
   }
+  let ch : Array[CompChild[Props, Model, Msg, R]] = []
+  match children {
+    Some(list) =>
+      for c in list {
+        ch.push(c)
+      }
+    None => ()
+  }
   {
     name,
     init_fn: init,
@@ -657,6 +703,7 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(
     subs_fn: subscriptions,
     queries: qs,
     shares: sh,
+    children: ch,
     props_eq,
     model_codec,
     layers: [],
@@ -755,6 +802,9 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::provide(
     },
     queries: self.queries,
     shares: self.shares,
+    children: self.children.map(fn(c) {
+      { name: c.name, eval: c.eval, phantom: None, }
+    }),
     props_eq: self.props_eq,
     model_codec: self.model_codec,
     layers: merged,
@@ -789,8 +839,6 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
     raw: Child({
       comp_name: comp.name,
       key,
-      keep_alive: self.keep_alive_mode,
-      keep_alive_scope: self.keep_alive_scope_id,
       props_dyn: comp.props_slot.pack(props),
       mount_fn,
       on_emit: fn(_) { None },
@@ -826,8 +874,6 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
     raw: Child({
       comp_name: comp.name,
       key,
-      keep_alive: self.keep_alive_mode,
-      keep_alive_scope: self.keep_alive_scope_id,
       props_dyn: comp.props_slot.pack(props),
       mount_fn,
       on_emit: fn(d) {
@@ -897,6 +943,77 @@ priv struct QueryCacheEntry {
 }
 
 ///|
+priv struct QueryCacheState {
+  entries : Map[String, QueryCacheEntry]
+  query_ids : Map[String, Int32]
+  reactivity_keys : Map[String, Array[String]]
+  stream_subs : Map[String, () -> Unit]
+  mut rev : Int32
+}
+
+///|
+fn QueryCacheState::new() -> QueryCacheState {
+  {
+    entries: Map([]),
+    query_ids: Map([]),
+    reactivity_keys: Map([]),
+    stream_subs: Map([]),
+    rev: 0,
+  }
+}
+
+///|
+fn QueryCacheState::dispose(self : QueryCacheState) -> Unit {
+  for _, stop in self.stream_subs {
+    stop()
+  }
+  self.stream_subs.clear()
+  self.entries.clear()
+  self.query_ids.clear()
+  self.reactivity_keys.clear()
+}
+
+///|
+fn QueryCacheState::invalidate_targets(
+  self : QueryCacheState,
+  targets : ArrayView[QueryTarget],
+) -> Unit {
+  for t in targets {
+    match t {
+      AllEntries(qid) =>
+        for cache_key, entry in self.entries {
+          if self.query_ids.get(cache_key) == Some(qid) {
+            entry.stale = true
+            self.rev += 1
+          }
+        }
+      SingleEntry(qid, args_key) => {
+        let prefix = qid.to_string() + ":" + args_key
+        match self.entries.get(prefix) {
+          Some(entry) => {
+            entry.stale = true
+            self.rev += 1
+          }
+          None => ()
+        }
+      }
+      ReactivityKey(rkey) =>
+        for cache_key, tags in self.reactivity_keys {
+          if tags.contains(rkey) {
+            match self.entries.get(cache_key) {
+              Some(entry) => {
+                entry.stale = true
+                self.rev += 1
+              }
+              None => ()
+            }
+          }
+        }
+    }
+  }
+}
+
+///|
 /// Shared runtime context hosting the reactive `Graph`, service registry, SWR `QueryCache`,
 /// pending async tasks, router URL state, `SharedSlot` providers, `Feature` handlers,
 /// `QueryPersistence`, slow-phase profiler, and `MessageLog`.
@@ -906,10 +1023,8 @@ pub struct RuntimeContext {
   priv query_handlers : Map[Int32, HandlerRunner]
   priv feature_handlers : Map[Int32, FeatureMounter]
   priv mut persistence : QueryPersistenceState?
-  priv stream_subs : Map[String, () -> Unit]
-  priv query_cache : Map[String, QueryCacheEntry]
-  priv query_query_ids : Map[String, Int32]
-  priv query_reactivity_keys : Map[String, Array[String]]
+  priv root_cache : QueryCacheState
+  priv mut current_cache : QueryCacheState
   priv hydrated_queries : Map[String, Json]
   priv hydrated_models : Map[String, Json]
   priv pending_async : Array[async () -> Unit]
@@ -921,10 +1036,14 @@ pub struct RuntimeContext {
   priv lifecycle_listeners : Map[Int32, (MessageLogEntry) -> Unit]
   priv mut nav_index : Int32
   priv mut last_settled : SettledNav
+  priv mut unsettled_holds : Int32
+  priv mut pending_settled : SettledNav?
+  priv restore_flag : Bool
+  priv history_snapshots : Map[Int32, Json]
+  priv mut visible_flag : Bool
   priv root_shared : Map[Int32, SharedProviderEntry]
   priv mut current_shared : Map[Int32, SharedProviderEntry]
   priv mut shared_rev : Int32
-  priv mut query_rev : Int32
   priv mut current_url : String
   priv mut host_effect_handler : ((String, String, String) -> String)?
   priv mut on_dirty : (() -> Unit)?
@@ -934,10 +1053,12 @@ pub struct RuntimeContext {
 }
 
 ///|
-/// Create a fresh `RuntimeContext`, optionally seeded with hydrated JSON state from SSR.
+/// Create a fresh `RuntimeContext`, optionally seeded with hydrated JSON state from SSR
+/// and history `restore` flag (`#11209`, defaults to `true`).
 pub fn RuntimeContext::new(
   initial_url~ : String = "/",
   hydrated_state? : Json,
+  restore~ : Bool = true,
 ) -> RuntimeContext {
   let hydrated_queries : Map[String, Json] = Map([])
   let hydrated_models : Map[String, Json] = Map([])
@@ -960,16 +1081,15 @@ pub fn RuntimeContext::new(
     }
     _ => ()
   }
+  let root_cache = QueryCacheState::new()
   {
     graph: Graph::new(),
     cmd_handlers: Map([]),
     query_handlers: Map([]),
     feature_handlers: Map([]),
     persistence: None,
-    stream_subs: Map([]),
-    query_cache: Map([]),
-    query_query_ids: Map([]),
-    query_reactivity_keys: Map([]),
+    root_cache,
+    current_cache: root_cache,
     hydrated_queries,
     hydrated_models,
     pending_async: [],
@@ -987,10 +1107,14 @@ pub fn RuntimeContext::new(
       quiet: false,
       scroll: true,
     },
+    unsettled_holds: 0,
+    pending_settled: None,
+    restore_flag: restore,
+    history_snapshots: Map([]),
+    visible_flag: true,
     root_shared: Map([]),
     current_shared: Map([]),
     shared_rev: 0,
-    query_rev: 0,
     current_url: initial_url,
     host_effect_handler: None,
     on_dirty: None,
@@ -1006,6 +1130,15 @@ pub fn RuntimeContext::register_entries(
   self : RuntimeContext,
   entries : ArrayView[LayerEntry],
 ) -> Unit {
+  ignore(self.register_entries_scoped(entries))
+}
+
+///|
+fn RuntimeContext::register_entries_scoped(
+  self : RuntimeContext,
+  entries : ArrayView[LayerEntry],
+) -> Bool {
+  let mut wants_scoped_cache = false
   for e in entries {
     match e {
       CmdHandler(id, runner) => self.cmd_handlers[id] = runner
@@ -1013,8 +1146,10 @@ pub fn RuntimeContext::register_entries(
       FeatureHandler(id, mounter) => self.feature_handlers[id] = mounter
       QueryPersistenceLayer(store, config) =>
         self.set_persistence(store, config)
+      ScopedQueryCache => wants_scoped_cache = true
     }
   }
+  wants_scoped_cache
 }
 
 ///|
@@ -1028,12 +1163,77 @@ pub fn RuntimeContext::set_persistence(
 }
 
 ///|
-/// Invalidate every cached query tagged with `reactivity_key`.
+/// Flush any batched dirty persisted query writes immediately to the backing `QueryStore` (`#11212`).
+pub fn RuntimeContext::flush_persisted_queries(self : RuntimeContext) -> Unit {
+  match self.persistence {
+    Some(ps) => ps.flush()
+    None => ()
+  }
+}
+
+///|
+/// Update whether the host app is currently visible; transitioning to hidden (`false`)
+/// immediately flushes any buffered persisted query writes (`#11212`).
+pub fn RuntimeContext::set_visible(
+  self : RuntimeContext,
+  visible : Bool,
+) -> Unit {
+  let was = self.visible_flag
+  self.visible_flag = visible
+  if was && !visible {
+    self.flush_persisted_queries()
+  }
+}
+
+///|
+/// Return whether the host app is currently visible.
+pub fn RuntimeContext::is_visible(self : RuntimeContext) -> Bool {
+  self.visible_flag
+}
+
+///|
+/// Return whether router history state restore is enabled (`#11209`).
+pub fn RuntimeContext::restore_enabled(self : RuntimeContext) -> Bool {
+  self.restore_flag
+}
+
+///|
+/// Save a history state snapshot for the current navigation index when `restore` is enabled (`#11209`).
+pub fn RuntimeContext::save_history_snapshot(
+  self : RuntimeContext,
+  snapshot : Json,
+) -> Unit {
+  if self.restore_flag {
+    self.history_snapshots[self.nav_index] = snapshot
+  }
+}
+
+///|
+/// Read a previously saved history state snapshot for `index`, if `restore` is enabled (`#11209`).
+pub fn RuntimeContext::history_snapshot(
+  self : RuntimeContext,
+  index : Int32,
+) -> Json? {
+  if self.restore_flag {
+    self.history_snapshots.get(index)
+  } else {
+    None
+  }
+}
+
+///|
+/// Return the current navigation entry index.
+pub fn RuntimeContext::nav_index(self : RuntimeContext) -> Int32 {
+  self.nav_index
+}
+
+///|
+/// Invalidate every cached query tagged with `reactivity_key` on the root query cache.
 pub fn RuntimeContext::invalidate_reactivity_key(
   self : RuntimeContext,
   reactivity_key : String,
 ) -> Unit {
-  self.invalidate_targets([ReactivityKey(reactivity_key)])
+  self.root_cache.invalidate_targets([ReactivityKey(reactivity_key)])
 }
 
 ///|
@@ -1097,7 +1297,58 @@ pub fn RuntimeContext::set_host_effect_handler(
 }
 
 ///|
-/// Notify all subscribed router listeners that the URL changed.
+fn url_pathname(url : String) -> String {
+  let mut end = url.length()
+  match url.find("?") {
+    Some(i) if i < end => end = i
+    _ => ()
+  }
+  match url.find("#") {
+    Some(i) if i < end => end = i
+    _ => ()
+  }
+  url[:end].to_owned()
+}
+
+///|
+fn RuntimeContext::emit_settled(
+  self : RuntimeContext,
+  settled : SettledNav,
+) -> Unit {
+  if self.unsettled_holds > 0 {
+    self.pending_settled = Some(settled)
+    return
+  }
+  self.last_settled = settled
+  self.pending_settled = None
+  let s_snap : Array[(SettledNav) -> Unit] = []
+  for _, cb in self.settled_listeners {
+    s_snap.push(cb)
+  }
+  for cb in s_snap {
+    cb(settled)
+  }
+}
+
+///|
+fn RuntimeContext::release_unsettled_hold(self : RuntimeContext) -> Unit {
+  if self.unsettled_holds > 0 {
+    self.unsettled_holds -= 1
+  }
+  if self.unsettled_holds == 0 {
+    match self.pending_settled {
+      Some(nav) => {
+        self.pending_settled = None
+        self.emit_settled(nav)
+        self.mark_dirty()
+      }
+      None => ()
+    }
+  }
+}
+
+///|
+/// Notify all subscribed router listeners that the URL changed (push / popstate).
 pub fn RuntimeContext::notify_url(self : RuntimeContext, url : String) -> Unit {
   let prev = self.current_url
   self.current_url = url
@@ -1109,7 +1360,6 @@ pub fn RuntimeContext::notify_url(self : RuntimeContext, url : String) -> Unit {
     quiet: false,
     scroll: true,
   }
-  self.last_settled = settled
   let snap : Array[(String) -> Unit] = []
   for _, cb in self.router_listeners {
     snap.push(cb)
@@ -1117,13 +1367,42 @@ pub fn RuntimeContext::notify_url(self : RuntimeContext, url : String) -> Unit {
   for cb in snap {
     cb(url)
   }
-  let s_snap : Array[(SettledNav) -> Unit] = []
-  for _, cb in self.settled_listeners {
-    s_snap.push(cb)
+  self.emit_settled(settled)
+  self.mark_dirty()
+}
+
+///|
+/// Rewrite the current entry URL via replace (`#11228`).
+/// Same-pathname replaces rewrite `current_url` in place without bumping `nav_index`
+/// and settle quietly (`quiet: true, scroll: false`).
+pub fn RuntimeContext::notify_replace(
+  self : RuntimeContext,
+  url : String,
+) -> Unit {
+  let prev = self.current_url
+  if url == prev {
+    return
   }
-  for cb in s_snap {
-    cb(settled)
+  let same_path = url_pathname(url) == url_pathname(prev)
+  self.current_url = url
+  if !same_path {
+    self.nav_index = self.nav_index + 1
   }
+  let settled : SettledNav = {
+    url,
+    from: prev,
+    index: self.nav_index,
+    quiet: same_path,
+    scroll: !same_path,
+  }
+  let snap : Array[(String) -> Unit] = []
+  for _, cb in self.router_listeners {
+    snap.push(cb)
+  }
+  for cb in snap {
+    cb(url)
+  }
+  self.emit_settled(settled)
   self.mark_dirty()
 }
 
@@ -1177,46 +1456,6 @@ fn RuntimeContext::record(
     }
     for cb in snap {
       cb(entry)
-    }
-  }
-}
-
-///|
-fn RuntimeContext::invalidate_targets(
-  self : RuntimeContext,
-  targets : ArrayView[QueryTarget],
-) -> Unit {
-  for t in targets {
-    match t {
-      AllEntries(qid) =>
-        for cache_key, entry in self.query_cache {
-          if self.query_query_ids.get(cache_key) == Some(qid) {
-            entry.stale = true
-            self.query_rev += 1
-          }
-        }
-      SingleEntry(qid, args_key) => {
-        let prefix = qid.to_string() + ":" + args_key
-        match self.query_cache.get(prefix) {
-          Some(entry) => {
-            entry.stale = true
-            self.query_rev += 1
-          }
-          None => ()
-        }
-      }
-      ReactivityKey(rkey) =>
-        for cache_key, tags in self.query_reactivity_keys {
-          if tags.contains(rkey) {
-            match self.query_cache.get(cache_key) {
-              Some(entry) => {
-                entry.stale = true
-                self.query_rev += 1
-              }
-              None => ()
-            }
-          }
-        }
     }
   }
 }
@@ -1279,31 +1518,34 @@ pub fn RuntimeContext::export_state_json_with_models(
 ///|
 fn[Props, Model] eval_comp_queries(
   rt : RuntimeContext,
+  cache : QueryCacheState,
   queries : ArrayView[CompQuery[Props, Model]],
   props : Props,
   model : Model,
+  shared_env : Map[Int32, SharedProviderEntry],
   out_map : Map[String, Dyn],
 ) -> Unit {
   out_map.clear()
+  let reads : SharedReads = { env: shared_env, }
   for q in queries {
-    match (q.args_fn)(props, model) {
+    match (q.args_fn)(props, model, reads) {
       None => ()
       Some((args_str, args_dyn)) => {
         let cache_key = q.query_id.to_string() + ":" + args_str
         let wire_key = q.query_name + ":" + args_str
-        rt.query_query_ids[cache_key] = q.query_id
+        cache.query_ids[cache_key] = q.query_id
         if !q.reactivity_keys.is_empty() {
-          rt.query_reactivity_keys[cache_key] = q.reactivity_keys
+          cache.reactivity_keys[cache_key] = q.reactivity_keys
         }
         // Check hydrated SSR cache first (zero client refetch!).
-        if !rt.query_cache.contains(cache_key) {
+        if !cache.entries.contains(cache_key) {
           match rt.hydrated_queries.get(wire_key) {
             Some(hj) =>
               match q.decode_value {
                 Some(dec) =>
                   match dec(hj) {
                     Some(ok_dyn) => {
-                      rt.query_cache[cache_key] = {
+                      cache.entries[cache_key] = {
                         result_dyn: (q.pack_success)(ok_dyn),
                         fetched_at_ms: @async.now(),
                         stale: false,
@@ -1320,14 +1562,14 @@ fn[Props, Model] eval_comp_queries(
           }
         }
         // Check QueryPersistence next when not hydrated: restore persisted Success as stale!
-        if !rt.query_cache.contains(cache_key) && q.persist {
+        if !cache.entries.contains(cache_key) && q.persist {
           match (rt.persistence, q.decode_value) {
             (Some(ps), Some(dec)) =>
               match ps.restore_json(q.query_name, args_str) {
                 Some((pj, ts)) =>
                   match dec(pj) {
                     Some(ok_dyn) =>
-                      rt.query_cache[cache_key] = {
+                      cache.entries[cache_key] = {
                         result_dyn: (q.pack_success)(ok_dyn),
                         fetched_at_ms: ts,
                         stale: true,
@@ -1341,7 +1583,7 @@ fn[Props, Model] eval_comp_queries(
             _ => ()
           }
         }
-        let needs_fetch = match rt.query_cache.get(cache_key) {
+        let needs_fetch = match cache.entries.get(cache_key) {
           None => true
           Some(entry) =>
             if entry.in_flight {
@@ -1356,7 +1598,7 @@ fn[Props, Model] eval_comp_queries(
             }
         }
         if needs_fetch {
-          let prev_dyn : Dyn? = match rt.query_cache.get(cache_key) {
+          let prev_dyn : Dyn? = match cache.entries.get(cache_key) {
             Some(e) => Some(e.result_dyn)
             None => None
           }
@@ -1373,7 +1615,13 @@ fn[Props, Model] eval_comp_queries(
                   if q.persist {
                     match (rt.persistence, j) {
                       (Some(ps), Some(val_json)) =>
-                        ps.save_success(q.query_name, args_str, val_json, now)
+                        ps.save_success(
+                          q.query_name,
+                          args_str,
+                          val_json,
+                          now,
+                          !rt.visible_flag,
+                        )
                       _ => ()
                     }
                   }
@@ -1381,7 +1629,7 @@ fn[Props, Model] eval_comp_queries(
                 }
                 Err(err_dyn) => ((q.pack_failure)(err_dyn, prev_dyn), None)
               }
-              rt.query_cache[cache_key] = {
+              cache.entries[cache_key] = {
                 result_dyn: res_dyn,
                 fetched_at_ms: now,
                 stale: false,
@@ -1400,7 +1648,7 @@ fn[Props, Model] eval_comp_queries(
                 in_flight: true,
                 ok_json: None,
               }
-              rt.query_cache[cache_key] = loading_entry
+              cache.entries[cache_key] = loading_entry
               rt.pending_async.push(() => {
                 let outcome = run_async(args_dyn)
                 let now = @async.now()
@@ -1413,7 +1661,13 @@ fn[Props, Model] eval_comp_queries(
                     if q.persist {
                       match (rt.persistence, j) {
                         (Some(ps), Some(val_json)) =>
-                          ps.save_success(q.query_name, args_str, val_json, now)
+                          ps.save_success(
+                            q.query_name,
+                            args_str,
+                            val_json,
+                            now,
+                            !rt.visible_flag,
+                          )
                         _ => ()
                       }
                     }
@@ -1421,7 +1675,7 @@ fn[Props, Model] eval_comp_queries(
                   }
                   Err(err_dyn) => ((q.pack_failure)(err_dyn, prev_dyn), None)
                 }
-                rt.query_cache[cache_key] = {
+                cache.entries[cache_key] = {
                   result_dyn: res_dyn,
                   fetched_at_ms: now,
                   stale: false,
@@ -1431,20 +1685,20 @@ fn[Props, Model] eval_comp_queries(
                 if ok_json is Some(j) {
                   rt.hydrated_queries[wire_key] = j
                 }
-                rt.query_rev += 1
+                cache.rev += 1
                 rt.mark_dirty()
               })
             }
             Some(Stream(start_stream)) => {
-              match rt.stream_subs.get(cache_key) {
+              match cache.stream_subs.get(cache_key) {
                 Some(stop_prev) => {
                   stop_prev()
-                  rt.stream_subs.remove(cache_key)
+                  cache.stream_subs.remove(cache_key)
                 }
                 None => ()
               }
-              if !rt.query_cache.contains(cache_key) {
-                rt.query_cache[cache_key] = {
+              if !cache.entries.contains(cache_key) {
+                cache.entries[cache_key] = {
                   result_dyn: (q.pack_loading)(prev_dyn),
                   fetched_at_ms: 0L,
                   stale: false,
@@ -1452,14 +1706,14 @@ fn[Props, Model] eval_comp_queries(
                   ok_json: None,
                 }
               } else {
-                match rt.query_cache.get(cache_key) {
+                match cache.entries.get(cache_key) {
                   Some(e) => e.stale = false
                   None => ()
                 }
               }
               let stop = start_stream(args_dyn, fn(outcome) {
                 let now = @async.now()
-                let cur_prev : Dyn? = match rt.query_cache.get(cache_key) {
+                let cur_prev : Dyn? = match cache.entries.get(cache_key) {
                   Some(e) => Some(e.result_dyn)
                   None => None
                 }
@@ -1472,7 +1726,13 @@ fn[Props, Model] eval_comp_queries(
                     if q.persist {
                       match (rt.persistence, j) {
                         (Some(ps), Some(val_json)) =>
-                          ps.save_success(q.query_name, args_str, val_json, now)
+                          ps.save_success(
+                            q.query_name,
+                            args_str,
+                            val_json,
+                            now,
+                            !rt.visible_flag,
+                          )
                         _ => ()
                       }
                     }
@@ -1480,7 +1740,7 @@ fn[Props, Model] eval_comp_queries(
                   }
                   Err(err_dyn) => ((q.pack_failure)(err_dyn, cur_prev), None)
                 }
-                rt.query_cache[cache_key] = {
+                cache.entries[cache_key] = {
                   result_dyn: res_dyn,
                   fetched_at_ms: now,
                   stale: false,
@@ -1490,14 +1750,14 @@ fn[Props, Model] eval_comp_queries(
                 if ok_json is Some(j) {
                   rt.hydrated_queries[wire_key] = j
                 }
-                rt.query_rev += 1
+                cache.rev += 1
                 rt.mark_dirty()
               })
-              rt.stream_subs[cache_key] = stop
+              cache.stream_subs[cache_key] = stop
             }
             None =>
-              if !rt.query_cache.contains(cache_key) {
-                rt.query_cache[cache_key] = {
+              if !cache.entries.contains(cache_key) {
+                cache.entries[cache_key] = {
                   result_dyn: (q.pack_initial)(),
                   fetched_at_ms: 0L,
                   stale: false,
@@ -1507,7 +1767,7 @@ fn[Props, Model] eval_comp_queries(
               }
           }
         }
-        match rt.query_cache.get(cache_key) {
+        match cache.entries.get(cache_key) {
           Some(entry) => {
             out_map[q.slot_name] = entry.result_dyn
             // Keep wire_key JSON synced for SSR export.
@@ -1536,6 +1796,7 @@ fn[Props, Model] eval_comp_queries(
 ///|
 fn[Msg, R] run_issued_cmds(
   rt : RuntimeContext,
+  cache : QueryCacheState,
   path : String,
   cmds : ArrayView[IssuedCmd[Msg, R]],
   dispatch : (Msg) -> Unit,
@@ -1577,25 +1838,25 @@ fn[Msg, R] run_issued_cmds(
         let rollbacks : Array[(String, QueryCacheEntry?)] = []
         for p in optimistic {
           let ckey = p.query_id.to_string() + ":" + p.entry_key
-          let prev = rt.query_cache.get(ckey)
+          let prev = cache.entries.get(ckey)
           rollbacks.push((ckey, prev))
           let prev_dyn : Dyn? = match prev {
             Some(e) => Some(e.result_dyn)
             None => None
           }
-          rt.query_cache[ckey] = {
+          cache.entries[ckey] = {
             result_dyn: (p.apply_fn)(prev_dyn),
             fetched_at_ms: @async.now(),
             stale: false,
             in_flight: false,
             ok_json: None,
           }
-          rt.query_rev += 1
+          cache.rev += 1
         }
         let finish = fn(outcome : ServiceOutcome) {
           match outcome {
             Ok(ok_dyn) => {
-              rt.invalidate_targets(invalidates)
+              cache.invalidate_targets(invalidates)
               match on_success(ok_dyn) {
                 Some(m) => dispatch(m)
                 None => ()
@@ -1604,11 +1865,11 @@ fn[Msg, R] run_issued_cmds(
             Err(err_dyn) => {
               for rb in rollbacks {
                 match rb.1 {
-                  Some(old_entry) => rt.query_cache[rb.0] = old_entry
-                  None => rt.query_cache.remove(rb.0)
+                  Some(old_entry) => cache.entries[rb.0] = old_entry
+                  None => cache.entries.remove(rb.0)
                 }
               }
-              rt.query_rev += 1
+              cache.rev += 1
               match on_failure(err_dyn) {
                 Some(m) => dispatch(m)
                 None => ()
@@ -1661,7 +1922,11 @@ fn[Msg, R] run_issued_cmds(
                 Some(h) => h(kind, target, arg)
                 None => "navigated"
               }
-              rt.notify_url(arg)
+              if kind == "router_replace" {
+                rt.notify_replace(arg)
+              } else {
+                rt.notify_url(arg)
+              }
               r
             }
           _ =>
@@ -1694,6 +1959,22 @@ fn[Msg, R] reconcile_subs(
   dispatch : (Msg) -> Unit,
 ) -> Unit {
   let desired_keys : Map[String, Bool] = Map([])
+  // Register unsettled holds first so a sibling RouterSettledSub in the same pass defers initial settlement (#11261).
+  for sub in desired {
+    if sub.kind is RouterUnsettledSub {
+      desired_keys[sub.key] = true
+      if !active.contains(sub.key) {
+        rt.unsettled_holds += 1
+        let released = Ref(false)
+        active[sub.key] = () => {
+          if !released.val {
+            released.val = true
+            rt.release_unsettled_hold()
+          }
+        }
+      }
+    }
+  }
   for sub in desired {
     desired_keys[sub.key] = true
     if !active.contains(sub.key) {
@@ -1733,9 +2014,16 @@ fn[Msg, R] reconcile_subs(
           let sid = alloc_id()
           rt.settled_listeners[sid] = fn(nav) { dispatch(on_settled(nav)) }
           active[sub.key] = () => rt.settled_listeners.remove(sid)
-          // Replay latest settled navigation immediately (matches upstream Router.settled).
-          dispatch(on_settled(rt.last_settled))
+          // Replay latest settled navigation immediately unless a Router.unsettled hold is active (#11261).
+          if rt.unsettled_holds > 0 {
+            if rt.pending_settled is None {
+              rt.pending_settled = Some(rt.last_settled)
+            }
+          } else {
+            dispatch(on_settled(rt.last_settled))
+          }
         }
+        RouterUnsettledSub => ()
       }
     }
   }
@@ -1755,14 +2043,147 @@ fn[Msg, R] reconcile_subs(
 }
 
 ///|
+priv struct BoundLiveEntry {
+  instance_key : String
+  inst : ChildInstance
+  mut parked : Bool
+  mut placed : Bool
+}
+
+///|
+fn bound_lookup_key(slot_name : String, item_key : String?) -> String {
+  match item_key {
+    None => "s:" + slot_name
+    Some(k) => "m:" + slot_name + "\u{0}" + k
+  }
+}
+
+///|
+fn[Props, Model, Msg, R] sync_bound_children(
+  rt : RuntimeContext,
+  parent_path : String,
+  decls : ArrayView[CompChild[Props, Model, Msg, R]],
+  model : Model,
+  props : Props,
+  dispatch : (Msg) -> Unit,
+  bound_map : Map[String, BoundLiveEntry],
+  shared_env : Map[Int32, SharedProviderEntry],
+  cache : QueryCacheState,
+) -> Unit {
+  if decls.is_empty() && bound_map.is_empty() {
+    return
+  }
+  let prev_shared = rt.current_shared
+  let prev_cache = rt.current_cache
+  rt.current_shared = shared_env
+  rt.current_cache = cache
+  let desired : Map[String, Bool] = Map([])
+  // Buffer emissions triggered synchronously during child `init` until `bound_map[lkey]` is stored,
+  // preventing re-entrant double-mounts when a bound child emits during init (#11276).
+  let mounting = Ref(true)
+  let deferred_msgs : Array[Msg] = []
+  for decl in decls {
+    let specs = (decl.eval)(model, props)
+    for spec in specs {
+      let lkey = bound_lookup_key(spec.slot_name, spec.item_key)
+      desired[lkey] = true
+      match bound_map.get(lkey) {
+        Some(existing) if existing.instance_key == spec.instance_key =>
+          (existing.inst.update_props)(spec.props_dyn)
+        old_opt => {
+          match old_opt {
+            Some(old) => (old.inst.dispose_fn)()
+            None => ()
+          }
+          let on_emit = spec.on_emit
+          let child_path = match spec.item_key {
+            Some(k) => parent_path + "/~" + spec.slot_name + "[" + k + "]"
+            None =>
+              if spec.instance_key != "" {
+                parent_path +
+                "/~" +
+                spec.slot_name +
+                "[" +
+                spec.instance_key +
+                "]"
+              } else {
+                parent_path + "/~" + spec.slot_name
+              }
+          }
+          let inst = (spec.mount_fn)(
+            spec.props_dyn,
+            fn(ev_dyn) {
+              match on_emit(ev_dyn) {
+                Some(parent_msg) =>
+                  if mounting.val {
+                    deferred_msgs.push(parent_msg)
+                  } else {
+                    dispatch(parent_msg)
+                  }
+                None => ()
+              }
+            },
+            rt,
+            child_path,
+          )
+          bound_map[lkey] = {
+            instance_key: spec.instance_key,
+            inst,
+            parked: false,
+            placed: false,
+          }
+        }
+      }
+    }
+  }
+  let removed : Array[String] = []
+  for k, _ in bound_map {
+    if !desired.contains(k) {
+      removed.push(k)
+    }
+  }
+  for k in removed {
+    match bound_map.get(k) {
+      Some(entry) => (entry.inst.dispose_fn)()
+      None => ()
+    }
+    bound_map.remove(k)
+  }
+  rt.current_shared = prev_shared
+  rt.current_cache = prev_cache
+  mounting.val = false
+  for msg in deferred_msgs {
+    dispatch(msg)
+  }
+}
+
+///|
+fn reset_bound_placements(bound_map : Map[String, BoundLiveEntry]) -> Unit {
+  for _, entry in bound_map {
+    entry.placed = false
+  }
+}
+
+///|
+fn finalize_bound_placements(bound_map : Map[String, BoundLiveEntry]) -> Unit {
+  for _, entry in bound_map {
+    if !entry.placed && !entry.parked {
+      (entry.inst.park_fn)()
+      entry.parked = true
+    }
+  }
+}
+
+///|
 fn[Msg] render_vnode_with_children(
   rt : RuntimeContext,
   node : VNode[Msg],
   dispatch : (Msg) -> Unit,
   children_map : Map[String, ChildInstance],
-  kept_map : Map[String, (String, Int32?, ChildInstance)],
+  bound_map : Map[String, BoundLiveEntry],
   seen_keys : Map[String, Bool],
   shared_env : Map[Int32, SharedProviderEntry],
+  cache : QueryCacheState,
 ) -> RenderedNode {
   match node {
     Empty => REmpty
@@ -1773,7 +2194,7 @@ fn[Msg] render_vnode_with_children(
       for item in items {
         out.push(
           render_vnode_with_children(
-            rt, item, dispatch, children_map, kept_map, seen_keys, shared_env,
+            rt, item, dispatch, children_map, bound_map, seen_keys, shared_env, cache,
           ),
         )
       }
@@ -1820,7 +2241,7 @@ fn[Msg] render_vnode_with_children(
       for c in children {
         out_children.push(
           render_vnode_with_children(
-            rt, c, dispatch, children_map, kept_map, seen_keys, shared_env,
+            rt, c, dispatch, children_map, bound_map, seen_keys, shared_env, cache,
           ),
         )
       }
@@ -1836,51 +2257,66 @@ fn[Msg] render_vnode_with_children(
       )
     }
     Child(cm) => {
-      let scope_prefix = match cm.keep_alive_scope {
-        Some(sid) => "scope#" + sid.to_string() + ":"
-        None => ""
-      }
-      let ckey = scope_prefix + cm.comp_name + "[" + cm.key + "]"
+      let ckey = cm.comp_name + "[" + cm.key + "]"
       seen_keys[ckey] = true
       let prev_shared = rt.current_shared
+      let prev_cache = rt.current_cache
       rt.current_shared = shared_env
+      rt.current_cache = cache
       let inst = match children_map.get(ckey) {
         Some(existing) => {
           (existing.update_props)(cm.props_dyn)
           existing
         }
-        None =>
-          match kept_map.get(ckey) {
-            Some(revived) => {
-              kept_map.remove(ckey)
-              (revived.2.unpark_fn)()
-              (revived.2.update_props)(cm.props_dyn)
-              children_map[ckey] = revived.2
-              revived.2
-            }
-            None => {
-              let on_emit = cm.on_emit
-              let created = (cm.mount_fn)(
-                cm.props_dyn,
-                fn(ev_dyn) {
-                  match on_emit(ev_dyn) {
-                    Some(parent_msg) => dispatch(parent_msg)
-                    None => ()
-                  }
-                },
-                rt,
-              )
-              children_map[ckey] = created
-              created
-            }
-          }
-      }
-      if cm.keep_alive {
-        kept_map[ckey] = (cm.key, cm.keep_alive_scope, inst)
+        None => {
+          let on_emit = cm.on_emit
+          let created = (cm.mount_fn)(
+            cm.props_dyn,
+            fn(ev_dyn) {
+              match on_emit(ev_dyn) {
+                Some(parent_msg) => dispatch(parent_msg)
+                None => ()
+              }
+            },
+            rt,
+          )
+          children_map[ckey] = created
+          created
+        }
       }
       let out = (inst.render_fn)()
       rt.current_shared = prev_shared
+      rt.current_cache = prev_cache
       out
+    }
+    BoundPlace(slot_name~, item_key~, fallback~) => {
+      let lkey = bound_lookup_key(slot_name, item_key)
+      match bound_map.get(lkey) {
+        Some(entry) => {
+          entry.placed = true
+          if entry.parked {
+            (entry.inst.unpark_fn)()
+            entry.parked = false
+          }
+          let prev_shared = rt.current_shared
+          let prev_cache = rt.current_cache
+          rt.current_shared = shared_env
+          rt.current_cache = cache
+          let out = (entry.inst.render_fn)()
+          rt.current_shared = prev_shared
+          rt.current_cache = prev_cache
+          out
+        }
+        None =>
+          match fallback {
+            Some(fb) =>
+              render_vnode_with_children(
+                rt, fb, dispatch, children_map, bound_map, seen_keys, shared_env,
+                cache,
+              )
+            None => REmpty
+          }
+      }
     }
   }
 }
@@ -1888,10 +2324,7 @@ fn[Msg] render_vnode_with_children(
 ///|
 fn prune_unseen_children(
   children_map : Map[String, ChildInstance],
-  kept_map : Map[String, (String, Int32?, ChildInstance)],
   seen_keys : Map[String, Bool],
-  evictors : ArrayView[(String) -> Bool],
-  scoped_evictors : Map[Int32, (String) -> Bool],
 ) -> Unit {
   let dropped : Array[String] = []
   for k, _ in children_map {
@@ -1901,47 +2334,10 @@ fn prune_unseen_children(
   }
   for k in dropped {
     match children_map.get(k) {
-      Some(inst) =>
-        if kept_map.contains(k) {
-          (inst.park_fn)()
-        } else {
-          (inst.dispose_fn)()
-        }
+      Some(inst) => (inst.dispose_fn)()
       None => ()
     }
     children_map.remove(k)
-  }
-  if !evictors.is_empty() || !scoped_evictors.is_empty() {
-    let evicted : Array[String] = []
-    for k, entry in kept_map {
-      if !seen_keys.contains(k) {
-        let mut keep = true
-        match entry.1 {
-          Some(sid) =>
-            match scoped_evictors.get(sid) {
-              Some(pred) => if !pred(entry.0) { keep = false }
-              None => ()
-            }
-          None =>
-            for pred in evictors {
-              if !pred(entry.0) {
-                keep = false
-                break
-              }
-            }
-        }
-        if !keep {
-          evicted.push(k)
-        }
-      }
-    }
-    for k in evicted {
-      match kept_map.get(k) {
-        Some(entry) => (entry.2.dispose_fn)()
-        None => ()
-      }
-      kept_map.remove(k)
-    }
   }
 }
 
@@ -1967,14 +2363,67 @@ fn[Model, Msg] init_shared_providers(
 }
 
 ///|
+fn[Props, Model, R] mount_hosted_providers(
+  rt : RuntimeContext,
+  host_path : String,
+  base_shared : Map[Int32, SharedProviderEntry],
+  providers : ArrayView[ProviderEntry[Props, Model, R]],
+  host_props : Props,
+  host_model : Model,
+  cache : QueryCacheState,
+) -> (
+  Map[Int32, SharedProviderEntry],
+  Array[ChildInstance],
+  Array[(Props, Model) -> Unit],
+) {
+  let mut env : Map[Int32, SharedProviderEntry] = Map([])
+  for k, v in base_shared {
+    env[k] = v
+  }
+  let instances : Array[ChildInstance] = []
+  let updaters : Array[(Props, Model) -> Unit] = []
+  if providers.is_empty() {
+    return (env, instances, updaters)
+  }
+  let prev_cache = rt.current_cache
+  rt.current_cache = cache
+  for p in providers {
+    let (inst, next_env, updater) = (p.mount_provider)(
+      host_props, host_model, rt, host_path, env,
+    )
+    env = next_env
+    instances.push(inst)
+    updaters.push(updater)
+  }
+  rt.current_cache = prev_cache
+  (env, instances, updaters)
+}
+
+///|
 fn[Props, Model, Msg, R] mount_comp_instance(
+  comp : UiComp[Props, Model, Msg, R],
+  props_dyn : Dyn,
+  emit_up : ((Dyn) -> Unit)?,
+  rt : RuntimeContext,
+  path : String,
+) -> ChildInstance {
+  mount_comp_instance_with_shared(comp, props_dyn, emit_up, rt, path).0
+}
+
+///|
+fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
   comp : UiComp[Props, Model, Msg, R],
   props_dyn : Dyn,
   _emit_up : ((Dyn) -> Unit)?,
   rt : RuntimeContext,
   path : String,
-) -> ChildInstance {
-  rt.register_entries(comp.layers)
+) -> (ChildInstance, Map[Int32, SharedProviderEntry]) {
+  let owns_cache = rt.register_entries_scoped(comp.layers)
+  let my_cache = if owns_cache {
+    QueryCacheState::new()
+  } else {
+    rt.current_cache
+  }
   let init_props = match comp.props_slot.unpack(props_dyn) {
     Some(p) => p
     None => abort("mount_comp_instance props type mismatch")
@@ -1982,7 +2431,7 @@ fn[Props, Model, Msg, R] mount_comp_instance(
   let props_ref : Ref[Props] = Ref(init_props)
   let queries_map : Map[String, Dyn] = Map([])
   let children_map : Map[String, ChildInstance] = Map([])
-  let kept_map : Map[String, (String, Int32?, ChildInstance)] = Map([])
+  let bound_map : Map[String, BoundLiveEntry] = Map([])
   let active_subs : Map[String, () -> Unit] = Map([])
   let dispatch_ref : Ref[(Msg) -> Unit] = Ref(fn(_) { () })
   let dirty : Ref[Bool] = Ref(true)
@@ -1994,38 +2443,81 @@ fn[Props, Model, Msg, R] mount_comp_instance(
     (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
     _ => None
   }
-  let (comp_owner, (init_cmds, model_sig, my_shared, share_syncs)) = rt.graph.root(fn() {
-      let (init_model, init_cmds) = match hydrated_m {
-        Some(m) => (m, [])
-        None => comp.run_init(init_props)
-      }
-      let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(
-        _,
-        _,
-      ) => false)
-      let (my_shared, share_syncs) = init_shared_providers(
-        rt,
-        rt.current_shared,
-        comp.shares,
-        init_model,
-        fn(m) { (dispatch_ref.val)(m) },
-      )
-      (init_cmds, model_sig, my_shared, share_syncs)
-    },
-  )
+  let (
+    comp_owner,
+    (
+      init_cmds,
+      model_sig,
+      my_shared,
+      share_syncs,
+      provider_insts,
+      provider_updaters,
+    ),
+  ) = rt.graph.root(fn() {
+    let (init_model, init_cmds) = match hydrated_m {
+      Some(m) => (m, [])
+      None => comp.run_init(init_props)
+    }
+    let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(_, _) => {
+      false
+    })
+    let (after_providers, provider_insts, provider_updaters) = mount_hosted_providers(
+      rt,
+      path,
+      rt.current_shared,
+      comp.providers,
+      init_props,
+      init_model,
+      my_cache,
+    )
+    let (my_shared, share_syncs) = init_shared_providers(
+      rt,
+      after_providers,
+      comp.shares,
+      init_model,
+      fn(m) { (dispatch_ref.val)(m) },
+    )
+    (
+      init_cmds, model_sig, my_shared, share_syncs, provider_insts, provider_updaters,
+    )
+  })
+  let sync_bound = () => {
+    sync_bound_children(
+      rt,
+      path,
+      comp.children,
+      model_sig.peek(),
+      props_ref.val,
+      fn(m) { (dispatch_ref.val)(m) },
+      bound_map,
+      my_shared,
+      my_cache,
+    )
+  }
   let sync_queries = () => {
+    for pinst in provider_insts {
+      (pinst.sync_queries_fn)()
+    }
     eval_comp_queries(
       rt,
+      my_cache,
       comp.queries,
       props_ref.val,
       model_sig.peek(),
+      my_shared,
       queries_map,
     )
     for _, child in children_map {
       (child.sync_queries_fn)()
     }
+    for _, bentry in bound_map {
+      (bentry.inst.sync_queries_fn)()
+    }
   }
   let sync_subs = () => {
+    for pinst in provider_insts {
+      (pinst.sync_subs_fn)()
+    }
     match comp.subs_fn {
       Some(sf) =>
         reconcile_subs(rt, active_subs, sf(model_sig.peek(), props_ref.val), fn(
@@ -2038,15 +2530,20 @@ fn[Props, Model, Msg, R] mount_comp_instance(
     for _, child in children_map {
       (child.sync_subs_fn)()
     }
+    for _, bentry in bound_map {
+      (bentry.inst.sync_subs_fn)()
+    }
   }
   dispatch_ref.val = fn(msg) {
     rt.record(path, "msg", comp.name)
     dirty.val = true
     eval_comp_queries(
       rt,
+      my_cache,
       comp.queries,
       props_ref.val,
       model_sig.peek(),
+      my_shared,
       queries_map,
     )
     let (next_model, cmds) = comp.run_update(
@@ -2056,24 +2553,37 @@ fn[Props, Model, Msg, R] mount_comp_instance(
       queries_map,
     )
     ignore(model_sig.set(next_model))
+    for upd in provider_updaters {
+      upd(props_ref.val, next_model)
+    }
     for sf in share_syncs {
       sf(next_model)
     }
+    sync_bound()
     sync_queries()
     sync_subs()
     rt.mark_dirty()
-    run_issued_cmds(rt, path, cmds, fn(m) { (dispatch_ref.val)(m) }, my_shared)
+    run_issued_cmds(
+      rt,
+      my_cache,
+      path,
+      cmds,
+      fn(m) { (dispatch_ref.val)(m) },
+      my_shared,
+    )
   }
+  sync_bound()
   sync_queries()
   sync_subs()
   run_issued_cmds(
     rt,
+    my_cache,
     path,
     init_cmds,
     fn(m) { (dispatch_ref.val)(m) },
     my_shared,
   )
-  {
+  let inst : ChildInstance = {
     update_props: fn(next_p_dyn) {
       match comp.props_slot.unpack(next_p_dyn) {
         Some(p) => {
@@ -2084,6 +2594,10 @@ fn[Props, Model, Msg, R] mount_comp_instance(
           props_ref.val = p
           if !unchanged {
             dirty.val = true
+            for upd in provider_updaters {
+              upd(p, model_sig.peek())
+            }
+            sync_bound()
             sync_queries()
             sync_subs()
           }
@@ -2095,38 +2609,36 @@ fn[Props, Model, Msg, R] mount_comp_instance(
       match (comp.props_eq, cached_render.val) {
         (Some(_), Some(cached)) if !dirty.val &&
           last_shared_rev.val == rt.shared_rev &&
-          last_query_rev.val == rt.query_rev => return cached
+          last_query_rev.val == my_cache.rev => return cached
         _ => ()
       }
       let t0 = @async.now()
+      sync_bound()
       sync_queries()
-      let evictors : Array[(String) -> Bool] = []
-      let scoped_evictors : Map[Int32, (String) -> Bool] = Map([])
       let vn = comp.run_view_internal(
         props_ref.val,
         model_sig.peek(),
         queries_map,
         my_shared,
-        evictors,
-        scoped_evictors,
         instance_path=path,
       )
+      reset_bound_placements(bound_map)
       let seen : Map[String, Bool] = Map([])
       let rendered = render_vnode_with_children(
         rt,
         vn.raw,
         fn(m) { (dispatch_ref.val)(m) },
         children_map,
-        kept_map,
+        bound_map,
         seen,
         my_shared,
+        my_cache,
       )
-      prune_unseen_children(
-        children_map, kept_map, seen, evictors, scoped_evictors,
-      )
+      prune_unseen_children(children_map, seen)
+      finalize_bound_placements(bound_map)
       dirty.val = false
       last_shared_rev.val = rt.shared_rev
-      last_query_rev.val = rt.query_rev
+      last_query_rev.val = my_cache.rev
       cached_render.val = Some(rendered)
       rt.report_phase(path, "render", t0)
       rendered
@@ -2136,11 +2648,21 @@ fn[Props, Model, Msg, R] mount_comp_instance(
       for _, c in children_map {
         (c.park_fn)()
       }
+      for _, bentry in bound_map {
+        if bentry.placed && !bentry.parked {
+          (bentry.inst.park_fn)()
+        }
+      }
     },
     unpark_fn: () => {
       comp_owner.unpark()
       for _, c in children_map {
         (c.unpark_fn)()
+      }
+      for _, bentry in bound_map {
+        if bentry.placed && !bentry.parked {
+          (bentry.inst.unpark_fn)()
+        }
       }
     },
     dispose_fn: () => {
@@ -2152,15 +2674,24 @@ fn[Props, Model, Msg, R] mount_comp_instance(
         (c.dispose_fn)()
       }
       children_map.clear()
-      for _, entry in kept_map {
-        (entry.2.dispose_fn)()
+      for _, bentry in bound_map {
+        (bentry.inst.dispose_fn)()
       }
-      kept_map.clear()
+      bound_map.clear()
+      for pinst in provider_insts {
+        (pinst.dispose_fn)()
+      }
+      if owns_cache {
+        my_cache.dispose()
+      }
       comp_owner.dispose()
     },
     sync_queries_fn: sync_queries,
     sync_subs_fn: sync_subs,
     export_models_fn: fn(out_models) {
+      for pinst in provider_insts {
+        (pinst.export_models_fn)(out_models)
+      }
       match comp.model_codec {
         Some(codec) => out_models[path] = codec.encode(model_sig.peek())
         None => ()
@@ -2168,11 +2699,14 @@ fn[Props, Model, Msg, R] mount_comp_instance(
       for _, c in children_map {
         (c.export_models_fn)(out_models)
       }
-      for _, entry in kept_map {
-        (entry.2.export_models_fn)(out_models)
+      for _, bentry in bound_map {
+        (bentry.inst.export_models_fn)(out_models)
       }
     },
     restore_models_fn: fn(models_map) {
+      for pinst in provider_insts {
+        (pinst.restore_models_fn)(models_map)
+      }
       match (comp.model_codec, models_map.get(path)) {
         (Some(codec), Some(j)) => {
           let decoded : Model? = Some(codec.decode(j)) catch { _ => None }
@@ -2192,11 +2726,12 @@ fn[Props, Model, Msg, R] mount_comp_instance(
       for _, c in children_map {
         (c.restore_models_fn)(models_map)
       }
-      for _, entry in kept_map {
-        (entry.2.restore_models_fn)(models_map)
+      for _, bentry in bound_map {
+        (bentry.inst.restore_models_fn)(models_map)
       }
     },
   }
+  (inst, my_shared)
 }
 
 ///|
@@ -2207,7 +2742,12 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   rt : RuntimeContext,
   path : String,
 ) -> ChildInstance {
-  rt.register_entries(comp.layers)
+  let owns_cache = rt.register_entries_scoped(comp.layers)
+  let my_cache = if owns_cache {
+    QueryCacheState::new()
+  } else {
+    rt.current_cache
+  }
   let init_props = match comp.props_slot.unpack(props_dyn) {
     Some(p) => p
     None => abort("mount_emit_instance props type mismatch")
@@ -2215,7 +2755,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   let props_ref : Ref[Props] = Ref(init_props)
   let queries_map : Map[String, Dyn] = Map([])
   let children_map : Map[String, ChildInstance] = Map([])
-  let kept_map : Map[String, (String, Int32?, ChildInstance)] = Map([])
+  let bound_map : Map[String, BoundLiveEntry] = Map([])
   let active_subs : Map[String, () -> Unit] = Map([])
   let dispatch_ref : Ref[(Msg) -> Unit] = Ref(fn(_) { () })
   let dirty : Ref[Bool] = Ref(true)
@@ -2259,16 +2799,34 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       (init_cmds, init_events, model_sig, my_shared, share_syncs)
     },
   )
+  let sync_bound = () => {
+    sync_bound_children(
+      rt,
+      path,
+      comp.children,
+      model_sig.peek(),
+      props_ref.val,
+      fn(m) { (dispatch_ref.val)(m) },
+      bound_map,
+      my_shared,
+      my_cache,
+    )
+  }
   let sync_queries = () => {
     eval_comp_queries(
       rt,
+      my_cache,
       comp.queries,
       props_ref.val,
       model_sig.peek(),
+      my_shared,
       queries_map,
     )
     for _, child in children_map {
       (child.sync_queries_fn)()
+    }
+    for _, bentry in bound_map {
+      (bentry.inst.sync_queries_fn)()
     }
   }
   let sync_subs = () => {
@@ -2284,15 +2842,20 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     for _, child in children_map {
       (child.sync_subs_fn)()
     }
+    for _, bentry in bound_map {
+      (bentry.inst.sync_subs_fn)()
+    }
   }
   dispatch_ref.val = fn(msg) {
     rt.record(path, "msg", comp.name)
     dirty.val = true
     eval_comp_queries(
       rt,
+      my_cache,
       comp.queries,
       props_ref.val,
       model_sig.peek(),
+      my_shared,
       queries_map,
     )
     let step = (comp.update_fn)(
@@ -2315,6 +2878,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       }
       None => ()
     }
+    sync_bound()
     sync_queries()
     sync_subs()
     for ev in step.events {
@@ -2323,12 +2887,14 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     rt.mark_dirty()
     run_issued_cmds(
       rt,
+      my_cache,
       path,
       step.cmds,
       fn(m) { (dispatch_ref.val)(m) },
       my_shared,
     )
   }
+  sync_bound()
   sync_queries()
   sync_subs()
   for ev in init_events {
@@ -2336,6 +2902,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   }
   run_issued_cmds(
     rt,
+    my_cache,
     path,
     init_cmds,
     fn(m) { (dispatch_ref.val)(m) },
@@ -2352,6 +2919,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
           props_ref.val = p
           if !unchanged {
             dirty.val = true
+            sync_bound()
             sync_queries()
             sync_subs()
           }
@@ -2363,42 +2931,37 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       match (comp.props_eq, cached_render.val) {
         (Some(_), Some(cached)) if !dirty.val &&
           last_shared_rev.val == rt.shared_rev &&
-          last_query_rev.val == rt.query_rev => return cached
+          last_query_rev.val == my_cache.rev => return cached
         _ => ()
       }
       let t0 = @async.now()
+      sync_bound()
       sync_queries()
-      let evictors : Array[(String) -> Bool] = []
-      let scoped_evictors : Map[Int32, (String) -> Bool] = Map([])
       let h : ViewCtx[Props] = {
         props_val: props_ref.val,
         instance_path: path,
-        keep_alive_mode: false,
-        keep_alive_scope_id: None,
         queries_map,
         running_cmds: Map([]),
-        signal_reads: [],
         shared_env: my_shared,
-        evictors,
-        scoped_evictors,
       }
       let vn = (comp.view_fn)(h, model_sig.peek())
+      reset_bound_placements(bound_map)
       let seen : Map[String, Bool] = Map([])
       let rendered = render_vnode_with_children(
         rt,
         vn.raw,
         fn(m) { (dispatch_ref.val)(m) },
         children_map,
-        kept_map,
+        bound_map,
         seen,
         my_shared,
+        my_cache,
       )
-      prune_unseen_children(
-        children_map, kept_map, seen, evictors, scoped_evictors,
-      )
+      prune_unseen_children(children_map, seen)
+      finalize_bound_placements(bound_map)
       dirty.val = false
       last_shared_rev.val = rt.shared_rev
-      last_query_rev.val = rt.query_rev
+      last_query_rev.val = my_cache.rev
       cached_render.val = Some(rendered)
       rt.report_phase(path, "render", t0)
       rendered
@@ -2408,11 +2971,21 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       for _, c in children_map {
         (c.park_fn)()
       }
+      for _, bentry in bound_map {
+        if bentry.placed && !bentry.parked {
+          (bentry.inst.park_fn)()
+        }
+      }
     },
     unpark_fn: () => {
       comp_owner.unpark()
       for _, c in children_map {
         (c.unpark_fn)()
+      }
+      for _, bentry in bound_map {
+        if bentry.placed && !bentry.parked {
+          (bentry.inst.unpark_fn)()
+        }
       }
     },
     dispose_fn: () => {
@@ -2424,10 +2997,13 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         (c.dispose_fn)()
       }
       children_map.clear()
-      for _, entry in kept_map {
-        (entry.2.dispose_fn)()
+      for _, bentry in bound_map {
+        (bentry.inst.dispose_fn)()
       }
-      kept_map.clear()
+      bound_map.clear()
+      if owns_cache {
+        my_cache.dispose()
+      }
       comp_owner.dispose()
     },
     sync_queries_fn: sync_queries,
@@ -2440,8 +3016,8 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       for _, c in children_map {
         (c.export_models_fn)(out_models)
       }
-      for _, entry in kept_map {
-        (entry.2.export_models_fn)(out_models)
+      for _, bentry in bound_map {
+        (bentry.inst.export_models_fn)(out_models)
       }
     },
     restore_models_fn: fn(models_map) {
@@ -2464,8 +3040,8 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       for _, c in children_map {
         (c.restore_models_fn)(models_map)
       }
-      for _, entry in kept_map {
-        (entry.2.restore_models_fn)(models_map)
+      for _, bentry in bound_map {
+        (bentry.inst.restore_models_fn)(models_map)
       }
     },
   }
@@ -2492,11 +3068,12 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   props : Props,
   rt : RuntimeContext,
 ) -> MountedTree[Model, Msg] {
-  rt.register_entries(comp.layers)
+  let owns_cache = rt.register_entries_scoped(comp.layers)
+  let my_cache = if owns_cache { QueryCacheState::new() } else { rt.root_cache }
   let props_ref : Ref[Props] = Ref(props)
   let queries_map : Map[String, Dyn] = Map([])
   let children_map : Map[String, ChildInstance] = Map([])
-  let kept_map : Map[String, (String, Int32?, ChildInstance)] = Map([])
+  let bound_map : Map[String, BoundLiveEntry] = Map([])
   let active_subs : Map[String, () -> Unit] = Map([])
   let dispatch_ref : Ref[(Msg) -> Unit] = Ref(fn(_) { () })
   let hydrated_m : Model? = match
@@ -2505,39 +3082,82 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     _ => None
   }
   let init_t0 = @async.now()
-  let (root_owner, (init_cmds, model_sig, my_shared, share_syncs)) = rt.graph.root(fn() {
-      let (init_model, init_cmds) = match hydrated_m {
-        Some(m) => (m, [])
-        None => comp.run_init(props)
-      }
-      let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(
-        _,
-        _,
-      ) => false)
-      let (my_shared, share_syncs) = init_shared_providers(
-        rt,
-        rt.root_shared,
-        comp.shares,
-        init_model,
-        fn(m) { (dispatch_ref.val)(m) },
-      )
-      (init_cmds, model_sig, my_shared, share_syncs)
-    },
-  )
+  let (
+    root_owner,
+    (
+      init_cmds,
+      model_sig,
+      my_shared,
+      share_syncs,
+      provider_insts,
+      provider_updaters,
+    ),
+  ) = rt.graph.root(fn() {
+    let (init_model, init_cmds) = match hydrated_m {
+      Some(m) => (m, [])
+      None => comp.run_init(props)
+    }
+    let model_sig : Signal[Model] = rt.graph.signal_with(init_model, same=(_, _) => {
+      false
+    })
+    let (after_providers, provider_insts, provider_updaters) = mount_hosted_providers(
+      rt,
+      "root",
+      rt.root_shared,
+      comp.providers,
+      props,
+      init_model,
+      my_cache,
+    )
+    let (my_shared, share_syncs) = init_shared_providers(
+      rt,
+      after_providers,
+      comp.shares,
+      init_model,
+      fn(m) { (dispatch_ref.val)(m) },
+    )
+    (
+      init_cmds, model_sig, my_shared, share_syncs, provider_insts, provider_updaters,
+    )
+  })
   rt.report_phase("root", "init", init_t0)
+  let sync_bound = () => {
+    sync_bound_children(
+      rt,
+      "root",
+      comp.children,
+      model_sig.peek(),
+      props_ref.val,
+      fn(m) { (dispatch_ref.val)(m) },
+      bound_map,
+      my_shared,
+      my_cache,
+    )
+  }
   let sync_queries = () => {
+    for pinst in provider_insts {
+      (pinst.sync_queries_fn)()
+    }
     eval_comp_queries(
       rt,
+      my_cache,
       comp.queries,
       props_ref.val,
       model_sig.peek(),
+      my_shared,
       queries_map,
     )
     for _, child in children_map {
       (child.sync_queries_fn)()
     }
+    for _, bentry in bound_map {
+      (bentry.inst.sync_queries_fn)()
+    }
   }
   let sync_subs = () => {
+    for pinst in provider_insts {
+      (pinst.sync_subs_fn)()
+    }
     match comp.subs_fn {
       Some(sf) =>
         reconcile_subs(rt, active_subs, sf(model_sig.peek(), props_ref.val), fn(
@@ -2550,14 +3170,19 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     for _, child in children_map {
       (child.sync_subs_fn)()
     }
+    for _, bentry in bound_map {
+      (bentry.inst.sync_subs_fn)()
+    }
   }
   dispatch_ref.val = fn(msg) {
     let upd_t0 = @async.now()
     eval_comp_queries(
       rt,
+      my_cache,
       comp.queries,
       props_ref.val,
       model_sig.peek(),
+      my_shared,
       queries_map,
     )
     let (next_model, cmds) = comp.run_update(
@@ -2567,9 +3192,13 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       queries_map,
     )
     ignore(model_sig.set(next_model))
+    for upd in provider_updaters {
+      upd(props_ref.val, next_model)
+    }
     for sf in share_syncs {
       sf(next_model)
     }
+    sync_bound()
     sync_queries()
     sync_subs()
     rt.report_phase("root", "update", upd_t0)
@@ -2577,16 +3206,19 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     rt.mark_dirty()
     run_issued_cmds(
       rt,
+      my_cache,
       "root",
       cmds,
       fn(m) { (dispatch_ref.val)(m) },
       my_shared,
     )
   }
+  sync_bound()
   sync_queries()
   sync_subs()
   run_issued_cmds(
     rt,
+    my_cache,
     "root",
     init_cmds,
     fn(m) { (dispatch_ref.val)(m) },
@@ -2594,31 +3226,29 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   )
   let render_fn = () => {
     let ren_t0 = @async.now()
+    sync_bound()
     sync_queries()
-    let evictors : Array[(String) -> Bool] = []
-    let scoped_evictors : Map[Int32, (String) -> Bool] = Map([])
     let vn = comp.run_view_internal(
       props_ref.val,
       model_sig.peek(),
       queries_map,
       my_shared,
-      evictors,
-      scoped_evictors,
       instance_path="root",
     )
+    reset_bound_placements(bound_map)
     let seen : Map[String, Bool] = Map([])
     let rendered = render_vnode_with_children(
       rt,
       vn.raw,
       fn(m) { (dispatch_ref.val)(m) },
       children_map,
-      kept_map,
+      bound_map,
       seen,
       my_shared,
+      my_cache,
     )
-    prune_unseen_children(
-      children_map, kept_map, seen, evictors, scoped_evictors,
-    )
+    prune_unseen_children(children_map, seen)
+    finalize_bound_placements(bound_map)
     rt.report_phase("root", "render", ren_t0)
     rendered
   }
@@ -2635,6 +3265,10 @@ pub fn[Props, Model, Msg] MountedTree::mount(
           }
           props_ref.val = next_p
           if !unchanged {
+            for upd in provider_updaters {
+              upd(next_p, model_sig.peek())
+            }
+            sync_bound()
             sync_queries()
             sync_subs()
             rt.mark_dirty()
@@ -2645,6 +3279,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     },
     render_fn,
     sync_all_fn: () => {
+      sync_bound()
       sync_queries()
       sync_subs()
     },
@@ -2653,22 +3288,29 @@ pub fn[Props, Model, Msg] MountedTree::mount(
         stop()
       }
       active_subs.clear()
-      for _, stop in rt.stream_subs {
-        stop()
-      }
-      rt.stream_subs.clear()
       for _, c in children_map {
         (c.dispose_fn)()
       }
       children_map.clear()
-      for _, entry in kept_map {
-        (entry.2.dispose_fn)()
+      for _, bentry in bound_map {
+        (bentry.inst.dispose_fn)()
       }
-      kept_map.clear()
+      bound_map.clear()
+      for pinst in provider_insts {
+        (pinst.dispose_fn)()
+      }
+      my_cache.dispose()
+      if owns_cache {
+        rt.root_cache.dispose()
+      }
+      rt.flush_persisted_queries()
       root_owner.dispose()
     },
     export_state_fn: () => {
       let all_models : Map[String, Json] = Map([])
+      for pinst in provider_insts {
+        (pinst.export_models_fn)(all_models)
+      }
       match comp.model_codec {
         Some(codec) => all_models["root"] = codec.encode(model_sig.peek())
         None => ()
@@ -2676,8 +3318,8 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       for _, c in children_map {
         (c.export_models_fn)(all_models)
       }
-      for _, entry in kept_map {
-        (entry.2.export_models_fn)(all_models)
+      for _, bentry in bound_map {
+        (bentry.inst.export_models_fn)(all_models)
       }
       rt.export_state_json_with_models(all_models)
     },
@@ -2687,6 +3329,9 @@ pub fn[Props, Model, Msg] MountedTree::mount(
           match root_obj.get("models") {
             Some(Object(models_map)) => {
               let mut restored = false
+              for pinst in provider_insts {
+                (pinst.restore_models_fn)(models_map)
+              }
               match (comp.model_codec, models_map.get("root")) {
                 (Some(codec), Some(j)) => {
                   let decoded : Model? = Some(codec.decode(j)) catch {
@@ -2708,10 +3353,11 @@ pub fn[Props, Model, Msg] MountedTree::mount(
               for _, c in children_map {
                 (c.restore_models_fn)(models_map)
               }
-              for _, entry in kept_map {
-                (entry.2.restore_models_fn)(models_map)
+              for _, bentry in bound_map {
+                (bentry.inst.restore_models_fn)(models_map)
               }
               if restored {
+                sync_bound()
                 sync_queries()
                 sync_subs()
                 rt.mark_dirty()
@@ -2814,6 +3460,7 @@ pub struct CompLogic[Props, Model, Msg, R] {
   priv subscriptions : ((Model, Props) -> Array[SubItem[Msg, R]])?
   priv queries : Array[CompQuery[Props, Model]]?
   priv shares : Array[SharedBinding[Model, Msg]]?
+  priv children : Array[CompChild[Props, Model, Msg, R]]?
   priv props_eq : ((Props, Props) -> Bool)?
   priv model_codec : Codec[Model]?
 }
@@ -2827,6 +3474,7 @@ pub fn[Props, Model, Msg, R] CompLogic::make(
   subscriptions? : (Model, Props) -> Array[SubItem[Msg, R]],
   queries? : ArrayView[CompQuery[Props, Model]],
   shares? : ArrayView[SharedBinding[Model, Msg]],
+  children? : ArrayView[CompChild[Props, Model, Msg, R]],
   props_eq? : (Props, Props) -> Bool,
   model_codec? : Codec[Model],
 ) -> CompLogic[Props, Model, Msg, R] {
@@ -2837,6 +3485,7 @@ pub fn[Props, Model, Msg, R] CompLogic::make(
     subscriptions,
     queries: queries.map(fn(xs) { xs.to_owned() }),
     shares: shares.map(fn(xs) { xs.to_owned() }),
+    children: children.map(fn(xs) { xs.to_owned() }),
     props_eq,
     model_codec,
   }
@@ -2856,6 +3505,7 @@ pub fn[Props, Model, Msg, R] CompLogic::with_view(
     subscriptions?=self.subscriptions,
     queries?=self.queries.map(fn(xs) { xs[:] }),
     shares?=self.shares.map(fn(xs) { xs[:] }),
+    children?=self.children.map(fn(xs) { xs[:] }),
     props_eq?=self.props_eq,
     model_codec?=self.model_codec,
   )

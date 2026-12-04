@@ -182,8 +182,6 @@ pub fn[Props, Msg, FProps, R] ViewCtx::feature(
     raw: Child({
       comp_name: feat_name,
       key,
-      keep_alive: self.keep_alive_mode,
-      keep_alive_scope: self.keep_alive_scope_id,
       props_dyn: feat.props_slot.pack(props),
       mount_fn,
       on_emit: fn(_) { None },
@@ -227,8 +225,6 @@ pub fn[Props, Msg, FProps, FEv, R] ViewCtx::feature_on(
     raw: Child({
       comp_name: feat_name,
       key,
-      keep_alive: self.keep_alive_mode,
-      keep_alive_scope: self.keep_alive_scope_id,
       props_dyn: feat.props_slot.pack(props),
       mount_fn,
       on_emit: fn(d) {
@@ -261,5 +257,10 @@ fn[Msg] render_static_vnode(node : VNode[Msg]) -> RenderedNode {
         children=children.map(render_static_vnode),
       )
     Child(_) => REmpty
+    BoundPlace(fallback~, ..) =>
+      match fallback {
+        Some(fb) => render_static_vnode(fb)
+        None => REmpty
+      }
   }
 }

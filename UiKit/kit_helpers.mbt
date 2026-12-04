@@ -344,14 +344,49 @@ pub fn[Props, Msg, R] tabs(
 }
 
 ///|
+/// Determine whether a nested Dialog or Drawer counts as stacked (`#11380`):
+/// nested ONLY when an enclosing Dialog/Drawer above is open (or stacked), unless `nested` is `false`.
+pub fn nested_overlay_stacked(
+  parent_open~ : Bool,
+  self_open~ : Bool,
+  nested~ : Bool = true,
+) -> Bool {
+  self_open || (parent_open && nested)
+}
+
+///|
 /// Headless parts handle for `dialog`.
 pub struct DialogParts[Msg, R] {
   priv open : Bool
   priv modal : Bool
   priv top_layer : Bool
+  priv is_nested_flag : Bool
+  priv is_stacked_flag : Bool
+  priv nested_open_count : Int32
   priv on_open_change : (Bool) -> Msg
   priv base_id : String
   priv phantom : R?
+}
+
+///|
+/// Return `true` when this dialog is nested under an open parent dialog (`#11380`).
+pub fn[Msg, R] DialogParts::is_nested(self : DialogParts[Msg, R]) -> Bool {
+  self.is_nested_flag
+}
+
+///|
+/// Return `true` when this dialog or an enclosing dialog above it is open (`#11380`).
+/// Pass this value as `parent_open` to any child dialog rendered inside this dialog's view.
+pub fn[Msg, R] DialogParts::is_stacked(self : DialogParts[Msg, R]) -> Bool {
+  self.is_stacked_flag
+}
+
+///|
+/// Return the number of open nested dialogs inside this dialog.
+pub fn[Msg, R] DialogParts::nested_open_count(
+  self : DialogParts[Msg, R],
+) -> Int32 {
+  self.nested_open_count
 }
 
 ///|
@@ -386,18 +421,23 @@ pub fn[Msg, R] DialogParts::portal(
   } else {
     el.attr("data-state", "open").attr("data-open", "")
   }
-  Some(
-    base.on_key_down(
-      fn(k) {
-        if k == "Escape" {
-          Some((self.on_open_change)(false))
-        } else {
-          None
-        }
-      },
-      prevent_default=true,
-    ),
-  )
+  let topmost = self.nested_open_count == 0
+  if topmost {
+    Some(
+      base.on_key_down(
+        fn(k) {
+          if k == "Escape" {
+            Some((self.on_open_change)(false))
+          } else {
+            None
+          }
+        },
+        prevent_default=true,
+      ),
+    )
+  } else {
+    Some(base)
+  }
 }
 
 ///|
@@ -410,16 +450,24 @@ pub fn[Msg, R] DialogParts::backdrop(
 }
 
 ///|
-/// Decorate the dialog popup surface with `role="dialog"`, `aria-modal`, and label links.
+/// Decorate the dialog popup surface with `role="dialog"`, `aria-modal`, nesting data attributes (`#11380`), and label links.
 pub fn[Msg, R] DialogParts::popup(
   self : DialogParts[Msg, R],
   el : @Ui.ViewBuilder[Msg, R],
 ) -> @Ui.ViewBuilder[Msg, R] {
-  el
-  .attr("role", "dialog")
-  .attr("aria-modal", if self.modal { "true" } else { "false" })
-  .attr("aria-labelledby", self.base_id + "-title")
-  .attr("aria-describedby", self.base_id + "-desc")
+  let b0 = el
+    .attr("role", "dialog")
+    .attr("aria-modal", if self.modal { "true" } else { "false" })
+    .attr("aria-labelledby", self.base_id + "-title")
+    .attr("aria-describedby", self.base_id + "-desc")
+    .bool_attr("data-nested", self.is_nested_flag)
+  if self.nested_open_count > 0 {
+    b0
+    .attr("data-nested-dialog-open", "")
+    .attr("data-nested-dialogs", self.nested_open_count.to_string())
+  } else {
+    b0
+  }
 }
 
 ///|
@@ -450,19 +498,28 @@ pub fn[Msg, R] DialogParts::close(
 }
 
 ///|
-/// Render a headless accessible dialog (`dialog`).
+/// Render a headless accessible dialog (`dialog`), nesting only under an open parent (`#11380`).
 pub fn[Props, Msg, R] dialog(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   on_open_change~ : (Bool) -> Msg,
   modal~ : Bool = true,
   top_layer~ : Bool = false,
+  parent_open~ : Bool = false,
+  nested~ : Bool = true,
+  nested_open_count~ : Int32 = 0,
   view~ : (DialogParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
 ) -> @Ui.ViewNode[Msg, R] {
+  let is_nested_flag = parent_open && nested
+  let is_stacked_flag = open || is_nested_flag
+  let count = if nested_open_count > 0 { nested_open_count } else { 0 }
   view({
     open,
     modal,
     top_layer,
+    is_nested_flag,
+    is_stacked_flag,
+    nested_open_count: count,
     on_open_change,
     base_id: h.id("dialog"),
     phantom: None,

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.0 — 2026-12-03
+
+- **Breaking**:
+  - Removed `#11188` `KeepAliveScope` and `ViewCtx::{keep_alive, keep_alive_where, keep_alive_scoped}`, replaced by `#11276` **Bound Children** (`CompChild`, `BoundChildSlot`, `BoundChildManySlot`, `UiComp::{bind_child, bind_child_opt, bind_child_many}`, `UiEmitComp::{bind_child, bind_child_opt, bind_child_many}`, and `children?` on `UiComp::make`, `UiEmitComp::make`, `CompLogic::make`, `UiHtml::{component, emit_component}`) with 1:1 API symmetry to `opraying/effect-ui@0.9.0`.
+  - Extended `VNode[Msg]` with `BoundPlace(slot_name~, item_key~, fallback~)`, `LayerEntry` with `ScopedQueryCache`, `SubKind[Msg]` with `RouterUnsettledSub`, `CompQuery.args_fn` with `SharedReads`, and `QueryPersistenceConfig` with `batch_writes : Bool`.
+- **Added**:
+  - **`#11276` Bound Children (`Ui/bound_children.mbt`)**: declarative child lifecycle tied to parent `children=[...]` evaluation; unplaced bound children keep their `Model`, queries, subscriptions, and `on_emit` forwarding alive while parking their reactive `Owner` (`Owner::park`/`Owner::unpark`), and dispose cleanly on unbind, dynamic `key` change, or parent disposal.
+  - **Queries & Persistence (`#11229`, `#11259`, `#11212`, `#11288`)**:
+    - `query_cache_layer()` (`#11229`) to scope isolated query caches (including invalidations and stream teardown) to component subtrees.
+    - Verified & tested stream query persistence (`#11259`) restoring latest persisted stream emissions across sessions.
+    - Batched persistence flush (`QueryPersistenceConfig::make(..., batch_writes?)`, `RuntimeContext::{set_visible, is_visible, flush_persisted_queries}`, `UiDom` `visibilitychange` listener, and dispose flush, `#11212`).
+    - `SharedReads` + `QueryKey::slot_with_reads` / `BoundQuery::slot_with_reads` (`#11288`) passing ancestor `SharedSlot` values into query argument selectors.
+  - **Router & Shared State (`#11261`, `#11209`, `#11228`, `#11215`, `#11422`, `#11390`)**:
+    - `router_unsettled_sub` (`#11261`) deferring `router_settled_sub` until the last hold is released (dropping superseded navigations).
+    - `restore? : Bool` (`#11209`) on `RuntimeContext::new` (`restore_enabled`, `save_history_snapshot`, `history_snapshot`) and `UiDom::{mount_in_element, mount_by_id, hydrate_by_id, hydrate_or_mount_by_id}`.
+    - Same-pathname `router_replace_cmd` / `RuntimeContext::notify_replace` (`#11228`) rewriting the current entry URL in place without bumping `nav_index` and settling quietly (`quiet: true, scroll: false`).
+    - Linear-time URL preprocessing (`split_path_segments`, `parse_search_params`, `#11422`) and `"/*"` catch-all routing for malformed percent-escapes (`#11215`).
+    - `UiComp::with_providers` & `ProviderEntry::{make, unit, relax}` (`#11390`) for app-wide chained headless shared-state providers with snapshot dehydrate/restore.
+  - **Markdown (`#11284`, `#11428`, `#11430`)**: `parse_markdown_lenient`, `markdown_document_to_view`, `MarkdownDocument`/`MarkdownBlock`/`MarkdownInline`/`MarkdownListItem`/`MarkdownProblem`/`LenientParsed`, GFM task list checkboxes (`- [ ]` / `- [x]`), 100-level shared nesting limit (`MARKDOWN_MAX_NESTING`), 32-level link parenthesis cap (`MARKDOWN_MAX_LINK_PARENS`), and linear O(n) inline parsing on pathological inputs.
+  - **`UiKit` & `Virtualizer` (`#11213`, `#11210`, `#11258`, `#11380`, `#11393`)**:
+    - `Virtualizer::is_at_end` and viewport scroll-limit targeting for `ScrollTarget::End` / `follow_end` (`#11213`), plus `overflow-anchor:none` on `VirtualListParts::{viewport, content}` (`#11210`).
+    - `swipe_distance?` and `swipe_velocity?` on `toast_provider` (`ToastProviderParts::{swipe_distance, swipe_velocity}`) and `ToastQueueState::dismiss_by_swipe` (`#11258`).
+    - `dialog` and `drawer` `parent_open?`, `nested?`, `nested_open_count?` (`is_nested`, `is_stacked`, `nested_overlay_stacked`) nesting only under open parents (`#11380`).
+    - `SortableListState::{pointer_down, pointer_move, pointer_up, pointer_cancel}` and multi-list `SortableGroupState` / `SortableGroupParts` / `sortable_group` (`UiKit/kit_sortable_group.mbt`) for cross-list and empty-list moves (`#11393`).
+
 ## 0.4.0 — 2026-12-01
 
 - **Added**:

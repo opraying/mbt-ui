@@ -117,35 +117,10 @@ pub struct EventBinding[Msg] {
 }
 
 ///|
-/// Scoped keep-alive policy isolating offscreen child caching and eviction from sibling scopes.
-pub struct KeepAliveScope {
-  priv id : Int32
-  priv name : String
-  priv alive_fn : (String) -> Bool
-}
-
-///|
-/// Create a `KeepAliveScope` with an optional `alive(key) -> Bool` eviction predicate.
-pub fn KeepAliveScope::make(
-  name : String,
-  alive~ : (String) -> Bool = fn(_) { true },
-) -> KeepAliveScope {
-  { id: alloc_id(), name, alive_fn: alive, }
-}
-
-///|
-/// Return the descriptive name of this `KeepAliveScope`.
-pub fn KeepAliveScope::name(self : KeepAliveScope) -> String {
-  self.name
-}
-
-///|
 /// Type-erased child component mount descriptor stored inside a parent `VNode`.
 pub struct ChildMount[Msg] {
   comp_name : String
   key : String
-  keep_alive : Bool
-  keep_alive_scope : Int32?
   props_dyn : Dyn
   mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext) -> ChildInstance
   on_emit : (Dyn) -> Msg?
@@ -169,6 +144,7 @@ pub enum VNode[Msg] {
     children~ : Array[VNode[Msg]],
   )
   Child(ChildMount[Msg])
+  BoundPlace(slot_name~ : String, item_key~ : String?, fallback~ : VNode[Msg]?)
 }
 
 ///|
@@ -269,8 +245,6 @@ fn[A, B] map_vnode(node : VNode[A], f : (A) -> B) -> VNode[B] {
       Child({
         comp_name: cm.comp_name,
         key: cm.key,
-        keep_alive: cm.keep_alive,
-        keep_alive_scope: cm.keep_alive_scope,
         props_dyn: cm.props_dyn,
         mount_fn: cm.mount_fn,
         on_emit: fn(d) {
@@ -281,6 +255,12 @@ fn[A, B] map_vnode(node : VNode[A], f : (A) -> B) -> VNode[B] {
         },
       })
     }
+    BoundPlace(slot_name~, item_key~, fallback~) =>
+      BoundPlace(
+        slot_name~,
+        item_key~,
+        fallback=fallback.map(fn(fb) { map_vnode(fb, f) }),
+      )
   }
 }
 
@@ -308,6 +288,11 @@ fn collect_vnode_text(node : VNode[Unit], buf : StringBuilder) -> Unit {
         collect_vnode_text(c, buf)
       }
     Child(_) => ()
+    BoundPlace(fallback~, ..) =>
+      match fallback {
+        Some(fb) => collect_vnode_text(fb, buf)
+        None => ()
+      }
   }
 }
 
@@ -714,14 +699,9 @@ pub fn[Msg, R] ViewBuilder::children(
 pub struct ViewCtx[Props] {
   priv props_val : Props
   priv instance_path : String
-  priv keep_alive_mode : Bool
-  priv keep_alive_scope_id : Int32?
   priv queries_map : Map[String, Dyn]
   priv running_cmds : Map[String, Bool]
-  priv signal_reads : Array[() -> Unit]
   priv shared_env : Map[Int32, SharedProviderEntry]
-  priv evictors : Array[(String) -> Bool]
-  priv scoped_evictors : Map[Int32, (String) -> Bool]
 }
 
 ///|
@@ -730,14 +710,9 @@ pub fn[Props] ViewCtx::make(props : Props) -> ViewCtx[Props] {
   {
     props_val: props,
     instance_path: "root",
-    keep_alive_mode: false,
-    keep_alive_scope_id: None,
     queries_map: Map([]),
     running_cmds: Map([]),
-    signal_reads: [],
     shared_env: Map([]),
-    evictors: [],
-    scoped_evictors: Map([]),
   }
 }
 
@@ -820,75 +795,6 @@ pub fn[Props, T, U : Eq] ViewCtx::select(
 ) -> U {
   ignore(self)
   sig.select(project)
-}
-
-///|
-/// Mark all child components mounted inside `body` as keep-alive (preserving offscreen state).
-pub fn[Props, Msg, R] ViewCtx::keep_alive(
-  self : ViewCtx[Props],
-  body : (ViewCtx[Props]) -> ViewNode[Msg, R],
-) -> ViewNode[Msg, R] {
-  let ka_ctx : ViewCtx[Props] = {
-    props_val: self.props_val,
-    instance_path: self.instance_path,
-    keep_alive_mode: true,
-    keep_alive_scope_id: None,
-    queries_map: self.queries_map,
-    running_cmds: self.running_cmds,
-    signal_reads: self.signal_reads,
-    shared_env: self.shared_env,
-    evictors: self.evictors,
-    scoped_evictors: self.scoped_evictors,
-  }
-  body(ka_ctx)
-}
-
-///|
-/// Mark child components inside `body` as keep-alive while `alive(key)` returns `true`.
-/// Kept offscreen children whose `key` fails `alive(key)` are evicted and disposed on the next render.
-pub fn[Props, Msg, R] ViewCtx::keep_alive_where(
-  self : ViewCtx[Props],
-  alive~ : (String) -> Bool,
-  body : (ViewCtx[Props]) -> ViewNode[Msg, R],
-) -> ViewNode[Msg, R] {
-  self.evictors.push(alive)
-  let ka_ctx : ViewCtx[Props] = {
-    props_val: self.props_val,
-    instance_path: self.instance_path,
-    keep_alive_mode: true,
-    keep_alive_scope_id: None,
-    queries_map: self.queries_map,
-    running_cmds: self.running_cmds,
-    signal_reads: self.signal_reads,
-    shared_env: self.shared_env,
-    evictors: self.evictors,
-    scoped_evictors: self.scoped_evictors,
-  }
-  body(ka_ctx)
-}
-
-///|
-/// Mark child components inside `body` as keep-alive isolated to `scope`.
-/// Eviction predicates on `scope` only apply to offscreen children mounted inside that scope.
-pub fn[Props, Msg, R] ViewCtx::keep_alive_scoped(
-  self : ViewCtx[Props],
-  scope : KeepAliveScope,
-  body : (ViewCtx[Props]) -> ViewNode[Msg, R],
-) -> ViewNode[Msg, R] {
-  self.scoped_evictors[scope.id] = scope.alive_fn
-  let ka_ctx : ViewCtx[Props] = {
-    props_val: self.props_val,
-    instance_path: self.instance_path,
-    keep_alive_mode: true,
-    keep_alive_scope_id: Some(scope.id),
-    queries_map: self.queries_map,
-    running_cmds: self.running_cmds,
-    signal_reads: self.signal_reads,
-    shared_env: self.shared_env,
-    evictors: self.evictors,
-    scoped_evictors: self.scoped_evictors,
-  }
-  body(ka_ctx)
 }
 
 ///|

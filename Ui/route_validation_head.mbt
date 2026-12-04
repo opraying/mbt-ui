@@ -4,37 +4,211 @@
 priv enum RouteSeg {
   Lit(String)
   Param(String)
+  Wildcard
 }
 
 ///|
-/// A typed route pattern created with `UiRoute::make` (e.g. `"/tasks/:id"`).
+/// A typed route pattern created with `UiRoute::make` (e.g. `"/tasks/:id"` or catch-all `"/*"`).
 pub struct UiRoute {
   priv pattern : String
   priv segs : Array[RouteSeg]
 }
 
 ///|
-fn split_path_segments(path : String) -> Array[String] {
-  let clean = match path.find("?") {
-    Some(i) => path[:i].to_owned()
-    None =>
-      match path.find("#") {
-        Some(i) => path[:i].to_owned()
-        None => path
+fn hex_nibble(ch : Char) -> Int32? {
+  if ch >= '0' && ch <= '9' {
+    Some(ch.to_int() - '0'.to_int())
+  } else if ch >= 'a' && ch <= 'f' {
+    Some(ch.to_int() - 'a'.to_int() + 10)
+  } else if ch >= 'A' && ch <= 'F' {
+    Some(ch.to_int() - 'A'.to_int() + 10)
+  } else {
+    None
+  }
+}
+
+///|
+/// Linear-time percent decoder (`%XX` UTF-8 sequences). Returns `None` on malformed escapes (`#11215`).
+fn decode_uri_component_linear(raw : String) -> String? {
+  if !raw.contains("%") {
+    return Some(raw)
+  }
+  let chars = raw.to_array()
+  let n = chars.length()
+  let bytes : Array[Byte] = Array(capacity=n)
+  let mut i = 0
+  while i < n {
+    let ch = chars[i]
+    if ch == '%' {
+      if i + 2 >= n {
+        return None
       }
+      match (hex_nibble(chars[i + 1]), hex_nibble(chars[i + 2])) {
+        (Some(hi), Some(lo)) => {
+          bytes.push(((hi << 4) | lo).to_byte())
+          i += 3
+        }
+        _ => return None
+      }
+    } else {
+      let code = ch.to_int()
+      if code < 0x80 {
+        bytes.push(code.to_byte())
+      } else if code < 0x800 {
+        bytes.push((0xC0 | (code >> 6)).to_byte())
+        bytes.push((0x80 | (code & 0x3F)).to_byte())
+      } else if code < 0x10000 {
+        bytes.push((0xE0 | (code >> 12)).to_byte())
+        bytes.push((0x80 | ((code >> 6) & 0x3F)).to_byte())
+        bytes.push((0x80 | (code & 0x3F)).to_byte())
+      } else {
+        bytes.push((0xF0 | (code >> 18)).to_byte())
+        bytes.push((0x80 | ((code >> 12) & 0x3F)).to_byte())
+        bytes.push((0x80 | ((code >> 6) & 0x3F)).to_byte())
+        bytes.push((0x80 | (code & 0x3F)).to_byte())
+      }
+      i += 1
+    }
+  }
+  // Validate and decode UTF-8 bytes linearly.
+  let out = StringBuilder()
+  let m = bytes.length()
+  let mut k = 0
+  while k < m {
+    let b0 = bytes[k].to_int()
+    if b0 < 0x80 {
+      out.write_char(Int32::unsafe_to_char(b0))
+      k += 1
+    } else if (b0 & 0xE0) == 0xC0 {
+      if k + 1 >= m {
+        return None
+      }
+      let b1 = bytes[k + 1].to_int()
+      if (b1 & 0xC0) != 0x80 {
+        return None
+      }
+      let cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F)
+      if cp < 0x80 {
+        return None
+      }
+      out.write_char(Int32::unsafe_to_char(cp))
+      k += 2
+    } else if (b0 & 0xF0) == 0xE0 {
+      if k + 2 >= m {
+        return None
+      }
+      let b1 = bytes[k + 1].to_int()
+      let b2 = bytes[k + 2].to_int()
+      if (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 {
+        return None
+      }
+      let cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+      if cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF) {
+        return None
+      }
+      out.write_char(Int32::unsafe_to_char(cp))
+      k += 3
+    } else if (b0 & 0xF8) == 0xF0 {
+      if k + 3 >= m {
+        return None
+      }
+      let b1 = bytes[k + 1].to_int()
+      let b2 = bytes[k + 2].to_int()
+      let b3 = bytes[k + 3].to_int()
+      if (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80 {
+        return None
+      }
+      let cp = ((b0 & 0x07) << 18) |
+        ((b1 & 0x3F) << 12) |
+        ((b2 & 0x3F) << 6) |
+        (b3 & 0x3F)
+      if cp < 0x10000 || cp > 0x10FFFF {
+        return None
+      }
+      out.write_char(Int32::unsafe_to_char(cp))
+      k += 4
+    } else {
+      return None
+    }
+  }
+  Some(out.to_string())
+}
+
+///|
+/// Linear-time O(n) path preprocessing: strips query/hash, trims trailing slashes with an index loop (`#11422`),
+/// and splits non-empty path segments.
+fn split_path_segments(path : String) -> Array[String] {
+  let mut clean_end = path.length()
+  match path.find("?") {
+    Some(i) if i < clean_end => clean_end = i
+    _ => ()
+  }
+  match path.find("#") {
+    Some(i) if i < clean_end => clean_end = i
+    _ => ()
+  }
+  // Linear trailing slash trim (avoids quadratic regex backtracking on long slash runs, #11422).
+  let chars = path[:clean_end].to_owned().to_array()
+  let mut trimmed_end = chars.length()
+  while trimmed_end > 1 && chars[trimmed_end - 1] == '/' {
+    trimmed_end -= 1
   }
   let out : Array[String] = []
-  for part in clean.split("/") {
-    let s = part.to_owned()
-    if s != "" {
-      out.push(s)
+  let mut seg_start = 0
+  for i in 0..<=trimmed_end {
+    let at_end = i == trimmed_end
+    if at_end || chars[i] == '/' {
+      if i > seg_start {
+        let buf = StringBuilder()
+        for j in seg_start..<i {
+          buf.write_char(chars[j])
+        }
+        out.push(buf.to_string())
+      }
+      seg_start = i + 1
     }
   }
   out
 }
 
 ///|
-/// Create a route pattern (`UiRoute::make("/items/:id", param_names=["id"])`).
+/// Parse URL search query pairs (`a=1&b=2&a=3`) in O(n) linear time without quadratic array copies (`#11422`).
+/// Returns `None` if any key or value contains a malformed percent-escape.
+pub fn parse_search_params(search : String) -> Map[String, Array[String]]? {
+  let out : Map[String, Array[String]] = Map([])
+  let body = if search.has_prefix("?") { search[1:].to_owned() } else { search }
+  if body == "" {
+    return Some(out)
+  }
+  for raw_pair in body.split("&") {
+    let pair = raw_pair.to_owned()
+    if pair == "" {
+      continue
+    }
+    let (raw_k, raw_v) = match pair.find("=") {
+      Some(at) => (pair[:at].to_owned(), pair[at + 1:].to_owned())
+      None => (pair, "")
+    }
+    let k_plus = raw_k.replace_all(old="+", new=" ")
+    let v_plus = raw_v.replace_all(old="+", new=" ")
+    let key = match decode_uri_component_linear(k_plus) {
+      Some(s) => s
+      None => return None
+    }
+    let val = match decode_uri_component_linear(v_plus) {
+      Some(s) => s
+      None => return None
+    }
+    match out.get(key) {
+      Some(arr) => arr.push(val)
+      None => out[key] = [val]
+    }
+  }
+  Some(out)
+}
+
+///|
+/// Create a route pattern (`UiRoute::make("/items/:id", param_names=["id"])`, or catch-all `"/*"`).
 pub fn UiRoute::make(
   path : String,
   param_names~ : ArrayView[String] = [],
@@ -43,7 +217,9 @@ pub fn UiRoute::make(
   let raw_segs = split_path_segments(path)
   let segs : Array[RouteSeg] = Array(capacity=raw_segs.length())
   for s in raw_segs {
-    if s.has_prefix(":") && s.length() > 1 {
+    if s == "*" {
+      segs.push(Wildcard)
+    } else if s.has_prefix(":") && s.length() > 1 {
       segs.push(Param(s[1:].to_owned()))
     } else {
       segs.push(Lit(s))
@@ -144,13 +320,44 @@ fn extract_search_and_hash(url : String) -> (String, String) {
 
 ///|
 /// Parse a URL path/query/hash string into `R?`.
+/// Decodes percent-escaped path segments; malformed percent-escapes or malformed search escapes
+/// route directly to a declared `"/*"` catch-all route (preserving raw segments in `params["*"]`),
+/// or return `None` when no catch-all route is declared (`#11215`, `#11422`).
 pub fn[R] TypedRoutes::parse(self : TypedRoutes[R], url : String) -> R? {
-  let segs = split_path_segments(url)
+  let raw_segs = split_path_segments(url)
   let (search_str, hash_str) = extract_search_and_hash(url)
+  let decoded_segs : Array[String] = Array(capacity=raw_segs.length())
+  let mut malformed = false
+  for part in raw_segs {
+    match decode_uri_component_linear(part) {
+      Some(d) => decoded_segs.push(d)
+      None => {
+        malformed = true
+        decoded_segs.push(part)
+      }
+    }
+  }
+  if search_str != "" && parse_search_params(search_str) is None {
+    malformed = true
+  }
+  let mut catch_all_entry : (String, UiRoute)? = None
   for pair in self.entries {
+    if pair.1.segs.length() == 1 && pair.1.segs[0] is Wildcard {
+      catch_all_entry = Some(pair)
+      continue
+    }
+    if malformed {
+      continue
+    }
     let tag_name = pair.0
     let route = pair.1
-    if route.segs.length() != segs.length() {
+    let rlen = route.segs.length()
+    let has_tail_wildcard = rlen > 0 && route.segs[rlen - 1] is Wildcard
+    if has_tail_wildcard {
+      if decoded_segs.length() < rlen - 1 {
+        continue
+      }
+    } else if rlen != decoded_segs.length() {
       continue
     }
     let params_map : Map[String, String] = Map([])
@@ -158,11 +365,18 @@ pub fn[R] TypedRoutes::parse(self : TypedRoutes[R], url : String) -> R? {
     for i, rseg in route.segs {
       match rseg {
         Lit(lit) =>
-          if segs[i] != lit {
+          if decoded_segs[i] != lit {
             matched = false
             break
           }
-        Param(name) => params_map[name] = segs[i]
+        Param(name) => params_map[name] = decoded_segs[i]
+        Wildcard => {
+          let rest : Array[String] = []
+          for j in i..<decoded_segs.length() {
+            rest.push(decoded_segs[j])
+          }
+          params_map["*"] = rest.join("/")
+        }
       }
     }
     if matched {
@@ -173,7 +387,15 @@ pub fn[R] TypedRoutes::parse(self : TypedRoutes[R], url : String) -> R? {
       }
     }
   }
-  None
+  match catch_all_entry {
+    Some((tag_name, _)) => {
+      let params_map : Map[String, String] = Map([])
+      params_map["*"] = decoded_segs.join("/")
+      let mr : MatchedRoute = { tag_name, params_map, search_str, hash_str, }
+      (self.decode)(mr)
+    }
+    None => None
+  }
 }
 
 ///|
@@ -192,6 +414,7 @@ pub fn[R] TypedRoutes::print(self : TypedRoutes[R], route : R) -> String {
             Lit(lit) => buf.write_string(lit)
             Param(name) =>
               buf.write_string(mr.params_map.get(name).unwrap_or(""))
+            Wildcard => buf.write_string(mr.params_map.get("*").unwrap_or(""))
           }
         }
       }
@@ -295,6 +518,15 @@ pub fn[Msg, R] router_settled_sub(
   key~ : String = "router-settled",
 ) -> SubItem[Msg, R] {
   { key, kind: RouterSettledSub(on_settled), phantom: None, }
+}
+
+///|
+/// Hold off navigation settlement (`router_settled_sub`) while this subscription is active (`Router.unsettled`, `#11261`).
+/// Release this subscription once destination data finishes loading so the latest navigation settles cleanly.
+pub fn[Msg, R] router_unsettled_sub(
+  key~ : String = "router-unsettled",
+) -> SubItem[Msg, R] {
+  { key, kind: RouterUnsettledSub, phantom: None, }
 }
 
 ///|

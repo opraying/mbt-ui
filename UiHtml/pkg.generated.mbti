@@ -10,6 +10,10 @@ import {
 // Values
 pub const HYDRATION_SCRIPT_ID : String = "__mbt_ui_state__"
 
+pub const MARKDOWN_MAX_LINK_PARENS : Int32 = 32
+
+pub const MARKDOWN_MAX_NESTING : Int32 = 100
+
 pub fn[Props, Msg, R] a(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] article(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
@@ -26,7 +30,7 @@ pub fn[Props, Msg, R] button(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] code(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
-pub fn[Props, Model, Msg, R] component(String, init~ : (@Ui.InitCtx[Props, Model, Msg, R]) -> @Ui.UpdateStep[Model, Msg, R], update~ : (@Ui.UpdateCtx[Props, Model, Msg, R], Msg) -> @Ui.UpdateStep[Model, Msg, R], view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]], queries? : ArrayView[@Ui.CompQuery[Props, Model]], shares? : ArrayView[@Ui.SharedBinding[Model, Msg]], props_eq? : (Props, Props) -> Bool, model_codec? : @Ui.Codec[Model]) -> @Ui.UiComp[Props, Model, Msg, R]
+pub fn[Props, Model, Msg, R] component(String, init~ : (@Ui.InitCtx[Props, Model, Msg, R]) -> @Ui.UpdateStep[Model, Msg, R], update~ : (@Ui.UpdateCtx[Props, Model, Msg, R], Msg) -> @Ui.UpdateStep[Model, Msg, R], view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]], queries? : ArrayView[@Ui.CompQuery[Props, Model]], shares? : ArrayView[@Ui.SharedBinding[Model, Msg]], children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]], props_eq? : (Props, Props) -> Bool, model_codec? : @Ui.Codec[Model]) -> @Ui.UiComp[Props, Model, Msg, R]
 
 pub fn[Props, Msg, R] details(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
@@ -34,7 +38,7 @@ pub fn[Props, Msg, R] dialog(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] div(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
-pub fn[Props, Model, Msg, Ev, R] emit_component(String, init~ : (@Ui.EmitInitCtx[Props, Model, Msg, Ev, R]) -> @Ui.EmitStep[Model, Msg, Ev, R], update~ : (@Ui.EmitUpdateCtx[Props, Model, Msg, Ev, R], Msg) -> @Ui.EmitStep[Model, Msg, Ev, R], view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]], queries? : ArrayView[@Ui.CompQuery[Props, Model]], shares? : ArrayView[@Ui.SharedBinding[Model, Msg]], props_eq? : (Props, Props) -> Bool, model_codec? : @Ui.Codec[Model]) -> @Ui.UiEmitComp[Props, Model, Msg, Ev, R]
+pub fn[Props, Model, Msg, Ev, R] emit_component(String, init~ : (@Ui.EmitInitCtx[Props, Model, Msg, Ev, R]) -> @Ui.EmitStep[Model, Msg, Ev, R], update~ : (@Ui.EmitUpdateCtx[Props, Model, Msg, Ev, R], Msg) -> @Ui.EmitStep[Model, Msg, Ev, R], view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]], queries? : ArrayView[@Ui.CompQuery[Props, Model]], shares? : ArrayView[@Ui.SharedBinding[Model, Msg]], children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]], props_eq? : (Props, Props) -> Bool, model_codec? : @Ui.Codec[Model]) -> @Ui.UiEmitComp[Props, Model, Msg, Ev, R]
 
 pub fn escape_html_attr(String) -> String
 
@@ -74,6 +78,8 @@ pub fn[Props, Msg, R] li(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] main_el(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
+pub fn[Msg, R] markdown_document_to_view(MarkdownDocument, class_name? : String) -> @Ui.ViewNode[Msg, R]
+
 pub fn markdown_is_allowed_url(String) -> Bool
 
 pub fn[Msg, R] markdown_to_view(String, class_name? : String) -> @Ui.ViewNode[Msg, R]
@@ -91,6 +97,8 @@ pub fn[Props, Msg, R] output(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Props, Msg, R] p(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn parse_hydration_state(String) -> @json.Json raise @json.ParseError
+
+pub fn parse_markdown_lenient(String) -> LenientParsed
 
 pub fn parse_rect_wire(String) -> Rect?
 
@@ -135,6 +143,49 @@ pub fn[Props, Msg, R] ul(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct LenientParsed {
+  document : MarkdownDocument
+  problems : Array[MarkdownProblem]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MarkdownBlock {
+  Heading(level~ : Int32, content~ : Array[MarkdownInline])
+  Paragraph(Array[MarkdownInline])
+  CodeBlock(lang~ : String, code~ : String)
+  Blockquote(Array[MarkdownBlock])
+  List(ordered~ : Bool, items~ : Array[MarkdownListItem])
+  ThematicBreak
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MarkdownDocument {
+  blocks : Array[MarkdownBlock]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MarkdownInline {
+  Text(String)
+  Code(String)
+  Strong(Array[MarkdownInline])
+  Emphasis(Array[MarkdownInline])
+  Link(url~ : String, children~ : Array[MarkdownInline])
+  DisallowedLink(Array[MarkdownInline])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MarkdownListItem {
+  checked : Bool?
+  blocks : Array[MarkdownBlock]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MarkdownProblem {
+  line : Int32
+  message : String
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Rect {
   x : Double

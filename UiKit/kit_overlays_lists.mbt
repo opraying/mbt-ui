@@ -174,10 +174,34 @@ pub struct DrawerParts[Msg, R] {
   priv open : Bool
   priv side : DrawerSide
   priv modal : Bool
+  priv is_nested_flag : Bool
+  priv is_stacked_flag : Bool
+  priv nested_open_count : Int32
   priv title_id : String
   priv desc_id : String
   priv on_open_change : (Bool) -> Msg
   priv phantom : R?
+}
+
+///|
+/// Return `true` when this drawer is nested under an open parent drawer (`#11380`).
+pub fn[Msg, R] DrawerParts::is_nested(self : DrawerParts[Msg, R]) -> Bool {
+  self.is_nested_flag
+}
+
+///|
+/// Return `true` when this drawer or an enclosing drawer above it is open (`#11380`).
+/// Pass this value as `parent_open` to any child drawer rendered inside this drawer's view.
+pub fn[Msg, R] DrawerParts::is_stacked(self : DrawerParts[Msg, R]) -> Bool {
+  self.is_stacked_flag
+}
+
+///|
+/// Return the number of open nested drawers inside this drawer.
+pub fn[Msg, R] DrawerParts::nested_open_count(
+  self : DrawerParts[Msg, R],
+) -> Int32 {
+  self.nested_open_count
 }
 
 ///|
@@ -223,23 +247,41 @@ pub fn[Msg, R] DrawerParts::backdrop(
 }
 
 ///|
-/// Decorate the drawer popup surface (`role="dialog"`, `data-side`, Escape dismissal).
+/// Decorate the drawer popup surface (`role="dialog"`, `data-side`, nesting attributes `#11380`, Escape dismissal).
 pub fn[Msg, R] DrawerParts::popup(
   self : DrawerParts[Msg, R],
   el : @Ui.ViewBuilder[Msg, R],
 ) -> @Ui.ViewBuilder[Msg, R] {
   let on_open_change = self.on_open_change
-  el
-  .attr("role", "dialog")
-  .attr("aria-modal", if self.modal { "true" } else { "false" })
-  .attr("aria-labelledby", self.title_id)
-  .attr("aria-describedby", self.desc_id)
-  .attr("data-side", Show::to_string(self.side))
-  .attr("data-state", if self.open { "open" } else { "closed" })
-  .on_key_down(
-    fn(key) { if key == "Escape" { Some(on_open_change(false)) } else { None } },
-    prevent_default=true,
-  )
+  let b0 = el
+    .attr("role", "dialog")
+    .attr("aria-modal", if self.modal { "true" } else { "false" })
+    .attr("aria-labelledby", self.title_id)
+    .attr("aria-describedby", self.desc_id)
+    .attr("data-side", Show::to_string(self.side))
+    .attr("data-state", if self.open { "open" } else { "closed" })
+    .bool_attr("data-nested", self.is_nested_flag)
+  let b1 = if self.nested_open_count > 0 {
+    b0
+    .attr("data-nested-drawer-open", "")
+    .attr("data-nested-drawers", self.nested_open_count.to_string())
+  } else {
+    b0
+  }
+  if self.nested_open_count == 0 {
+    b1.on_key_down(
+      fn(key) {
+        if key == "Escape" {
+          Some(on_open_change(false))
+        } else {
+          None
+        }
+      },
+      prevent_default=true,
+    )
+  } else {
+    b1
+  }
 }
 
 ///|
@@ -270,19 +312,28 @@ pub fn[Msg, R] DrawerParts::close(
 }
 
 ///|
-/// Render a headless accessible `drawer`.
+/// Render a headless accessible `drawer`, nesting only under an open parent (`#11380`).
 pub fn[Props, Msg, R] drawer(
   h : @Ui.ViewCtx[Props],
   open~ : Bool,
   on_open_change~ : (Bool) -> Msg,
   side~ : DrawerSide = Right,
   modal~ : Bool = true,
+  parent_open~ : Bool = false,
+  nested~ : Bool = true,
+  nested_open_count~ : Int32 = 0,
   view~ : (DrawerParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
 ) -> @Ui.ViewNode[Msg, R] {
+  let is_nested_flag = parent_open && nested
+  let is_stacked_flag = open || is_nested_flag
+  let count = if nested_open_count > 0 { nested_open_count } else { 0 }
   view({
     open,
     side,
     modal,
+    is_nested_flag,
+    is_stacked_flag,
+    nested_open_count: count,
     title_id: h.id("drawer-title"),
     desc_id: h.id("drawer-desc"),
     on_open_change,
@@ -739,6 +790,40 @@ pub fn SortableListState::cancel_drag(
 }
 
 ///|
+/// Begin a pointer or touch drag on item `index` (`#11393`).
+pub fn SortableListState::pointer_down(
+  self : SortableListState,
+  index : Int32,
+) -> SortableListState {
+  self.start_drag(index)
+}
+
+///|
+/// Update the pointer/touch hover landing index during an active drag (`#11393`).
+pub fn SortableListState::pointer_move(
+  self : SortableListState,
+  target_index : Int32,
+) -> SortableListState {
+  self.drag_over(target_index)
+}
+
+///|
+/// Finish a pointer or touch drag by committing the item move (`#11393`).
+pub fn SortableListState::pointer_up(
+  self : SortableListState,
+) -> SortableListState {
+  self.drop()
+}
+
+///|
+/// Cancel an active pointer or touch drag (`#11393`).
+pub fn SortableListState::pointer_cancel(
+  self : SortableListState,
+) -> SortableListState {
+  self.cancel_drag()
+}
+
+///|
 /// Handle accessible keyboard reordering (`Space` to grab/drop, `ArrowUp`/`ArrowDown` to move, `Escape` to cancel).
 /// Returns `(next_state, handled)`.
 pub fn SortableListState::handle_key(
@@ -976,17 +1061,56 @@ pub fn ToastQueueState::dismiss(
 }
 
 ///|
-/// Dismiss toast `id` if the swipe gesture `(dx, dy)` matches `direction` beyond `threshold`.
+/// Default swipe distance threshold in px for `toast_provider` (`#11258`).
+pub const TOAST_DEFAULT_SWIPE_DISTANCE : Double = 40.0
+
+///|
+/// Default swipe release velocity threshold in px/ms for `toast_provider` (`#11258`).
+pub const TOAST_DEFAULT_SWIPE_VELOCITY : Double = 0.5
+
+///|
+/// Minimum swipe distance in px required for a velocity-based toast dismissal (`#11258`).
+pub const TOAST_MIN_VELOCITY_DISTANCE : Double = 10.0
+
+///|
+fn swipe_travel_along(
+  direction : SwipeDirection,
+  dx : Double,
+  dy : Double,
+) -> Double {
+  let abs_x = if dx < 0.0 { -dx } else { dx }
+  let abs_y = if dy < 0.0 { -dy } else { dy }
+  match direction {
+    Right => if abs_x >= abs_y && dx > 0.0 { dx } else { 0.0 }
+    Left => if abs_x >= abs_y && dx < 0.0 { -dx } else { 0.0 }
+    Down => if abs_y > abs_x && dy > 0.0 { dy } else { 0.0 }
+    Up => if abs_y > abs_x && dy < 0.0 { -dy } else { 0.0 }
+  }
+}
+
+///|
+/// Dismiss toast `id` if the swipe gesture `(dx, dy)` along `direction` exceeds `swipe_distance`
+/// (default `40.0`px) or travels at least `10.0`px while moving at `velocity >= swipe_velocity`
+/// (default `0.5`px/ms) (`#11258`).
 pub fn ToastQueueState::dismiss_by_swipe(
   self : ToastQueueState,
   id : String,
   dx : Double,
   dy : Double,
   direction~ : SwipeDirection = Right,
-  threshold~ : Double = 48.0,
+  threshold~ : Double = TOAST_DEFAULT_SWIPE_DISTANCE,
+  swipe_distance? : Double,
+  swipe_velocity~ : Double = TOAST_DEFAULT_SWIPE_VELOCITY,
+  velocity~ : Double = 0.0,
   now_ms~ : Int64 = 0L,
 ) -> ToastQueueState {
-  if detect_swipe(dx, dy, threshold~) == Some(direction) {
+  let dist_limit = swipe_distance.unwrap_or(threshold)
+  let travel = swipe_travel_along(direction, dx, dy)
+  let by_distance = travel >= dist_limit
+  let by_velocity = travel >= TOAST_MIN_VELOCITY_DISTANCE &&
+    velocity >= swipe_velocity &&
+    swipe_velocity > 0.0
+  if by_distance || by_velocity {
     self.dismiss(id, now_ms~)
   } else {
     self
@@ -1060,8 +1184,26 @@ pub fn ToastQueueState::clear(self : ToastQueueState) -> ToastQueueState {
 /// Headless parts handle for `toast_provider`.
 pub struct ToastProviderParts[Msg, R] {
   priv state : ToastQueueState
+  priv swipe_distance_val : Double
+  priv swipe_velocity_val : Double
   priv on_dismiss : (String) -> Msg
   priv phantom : R?
+}
+
+///|
+/// Return the configured swipe dismissal distance threshold in px (`#11258`).
+pub fn[Msg, R] ToastProviderParts::swipe_distance(
+  self : ToastProviderParts[Msg, R],
+) -> Double {
+  self.swipe_distance_val
+}
+
+///|
+/// Return the configured swipe dismissal velocity threshold in px/ms (`#11258`).
+pub fn[Msg, R] ToastProviderParts::swipe_velocity(
+  self : ToastProviderParts[Msg, R],
+) -> Double {
+  self.swipe_velocity_val
 }
 
 ///|
@@ -1114,15 +1256,23 @@ pub fn[Msg, R] ToastProviderParts::dismiss_button(
 }
 
 ///|
-/// Render a headless accessible `toast_provider`.
+/// Render a headless accessible `toast_provider` with configurable `swipe_distance` and `swipe_velocity` (`#11258`).
 pub fn[Props, Msg, R] toast_provider(
   h : @Ui.ViewCtx[Props],
   state~ : ToastQueueState,
   on_dismiss~ : (String) -> Msg,
+  swipe_distance~ : Double = TOAST_DEFAULT_SWIPE_DISTANCE,
+  swipe_velocity~ : Double = TOAST_DEFAULT_SWIPE_VELOCITY,
   view~ : (ToastProviderParts[Msg, R]) -> @Ui.ViewNode[Msg, R],
 ) -> @Ui.ViewNode[Msg, R] {
   ignore(h)
-  view({ state, on_dismiss, phantom: None, })
+  view({
+    state,
+    swipe_distance_val: swipe_distance,
+    swipe_velocity_val: swipe_velocity,
+    on_dismiss,
+    phantom: None,
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -1156,7 +1306,7 @@ pub fn[Msg, R] VirtualListParts::items(
 }
 
 ///|
-/// Decorate the scrollable viewport container.
+/// Decorate the scrollable viewport container (disables native scroll anchoring via `overflow-anchor:none`, `#11210`).
 pub fn[Msg, R] VirtualListParts::viewport(
   self : VirtualListParts[Msg, R],
   el : @Ui.ViewBuilder[Msg, R],
@@ -1172,10 +1322,11 @@ pub fn[Msg, R] VirtualListParts::viewport(
       "vertical"
     },
   )
+  .style("overflow-anchor:none")
 }
 
 ///|
-/// Decorate the inner content container sized to the virtualized total length.
+/// Decorate the inner content container sized to the virtualized total length (`overflow-anchor:none`, `#11210`).
 pub fn[Msg, R] VirtualListParts::content(
   self : VirtualListParts[Msg, R],
   el : @Ui.ViewBuilder[Msg, R],
@@ -1183,7 +1334,12 @@ pub fn[Msg, R] VirtualListParts::content(
   let axis = if self.props_val.horizontal { "width" } else { "height" }
   el
   .attr("data-virtual-total", self.plan_val.total.to_string())
-  .style(axis + ":" + self.plan_val.total.to_string() + "px;position:relative")
+  .style(
+    axis +
+    ":" +
+    self.plan_val.total.to_string() +
+    "px;position:relative;overflow-anchor:none",
+  )
 }
 
 ///|

@@ -198,3 +198,41 @@ test "Virtualizer multi-lane flow measurement, dataset reset, and follow_end" {
   let p_v2 = @Ui.Virtualizer::plan(m2, props_v2)
   assert_eq(p_v2.epoch, 2)
 }
+
+///|
+test "Virtualizer #11213 uses viewport scroll limit for End and is_at_end" {
+  // List total is 10 * 50 = 500px, but viewport scrollHeight includes 120px trailing footer -> 620px
+  let props = @Ui.VirtualizerProps::make(
+    count=10,
+    item_size=50.0,
+    follow_end=@Ui.Auto,
+    scroll_to=@Ui.ScrollTo::make(@Ui.End),
+  )
+  let m0 = @Ui.Virtualizer::init(props)
+  let m1 = @Ui.Virtualizer::update(
+      m0,
+      props,
+      @Ui.MovedViewport(
+        start=0.0,
+        height=200.0,
+        anchor=None,
+        at_start=true,
+        at_end=false,
+        overflowing=true,
+        length=620.0,
+        scrolled=None,
+      ),
+    ).model
+  let p = @Ui.Virtualizer::plan(m1, props)
+  // ScrollTarget::End targets 620 - 200 = 420 (not 500 - 200 = 300)!
+  assert_eq(p.target_offset, Some(420.0))
+  assert_false(
+    @Ui.Virtualizer::is_at_end(offset=300.0, height=200.0, scroll_limit=620.0),
+  )
+  assert_true(
+    @Ui.Virtualizer::is_at_end(offset=419.5, height=200.0, scroll_limit=620.0),
+  )
+  assert_true(
+    @Ui.Virtualizer::is_at_end(offset=450.0, height=200.0, scroll_limit=620.0),
+  )
+}

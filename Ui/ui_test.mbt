@@ -13,7 +13,7 @@ suberror TestApiErr {
 
 ///|
 test "opraying/ui scaffold version" {
-  assert_eq(@Ui.version(), "0.4.0")
+  assert_eq(@Ui.version(), "0.5.0")
 }
 
 ///|
@@ -278,7 +278,7 @@ test "SharedSlot propagates state down and sends messages up" {
 }
 
 ///|
-test "keep_alive_where preserves alive keys and evicts closed keys" {
+test "bind_child_many preserves open keys while unplaced and evicts closed keys" {
   let tab_child : @Ui.UiComp[String, Int32, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
     "TabCounter",
     init=fn(ctx) { ctx.set(0) },
@@ -287,6 +287,18 @@ test "keep_alive_where preserves alive keys and evicts closed keys" {
       h.el("button").on_click(()).text_child("\{h.props()}:\{count}")
     },
   )
+  let tabs_slot : @Ui.BoundChildManySlot[
+    Unit,
+    (String, Array[String]),
+    String,
+    @Ui.NoEnv,
+  ] = tab_child.bind_child_many("tabs", keys=fn(st, _p) { st.1 }, props=fn(
+    _st,
+    _p,
+    k,
+  ) {
+    k
+  })
   let parent : @Ui.UiComp[Unit, (String, Array[String]), String, @Ui.NoEnv] = @Ui.UiComp::make(
     "TabsHost",
     init=fn(ctx) { ctx.set(("a", ["a", "b"])) },
@@ -300,11 +312,10 @@ test "keep_alive_where preserves alive keys and evicts closed keys" {
         ctx.set((msg, open))
       }
     },
+    children=[tabs_slot.decl()],
     view=fn(h, st) {
-      let (cur, open) = st
-      h.keep_alive_where(alive=k => open.contains(k), fn(kh) {
-        kh.child(tab_child, cur, key=cur)
-      })
+      let (cur, _open) = st
+      tabs_slot.place(h, cur)
     },
   )
   let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
@@ -312,12 +323,12 @@ test "keep_alive_where preserves alive keys and evicts closed keys" {
   assert_eq(extract_text(r1), "a:0")
   assert_true(fire_first_button(r1))
   assert_eq(extract_text(tree.render()), "a:1")
-  // Switch to tab b while a remains alive -> switching back preserves count 1.
+  // Switch to tab b while a remains bound -> switching back preserves count 1.
   tree.send("b")
   assert_eq(extract_text(tree.render()), "b:0")
   tree.send("a")
   assert_eq(extract_text(tree.render()), "a:1")
-  // Close tab a -> a is evicted; reopening starts fresh at 0.
+  // Close tab a -> a is removed from keys and disposed; reopening starts fresh at 0.
   tree.send("close-a")
   assert_eq(extract_text(tree.render()), "b:0")
   tree.send("reopen-a")
@@ -426,7 +437,7 @@ test "opraying/reactive LazyMemo, PathStore, dyn_text, and dyn_attr integrate cl
 }
 
 ///|
-test "keep_alive parks/unparks child owner and keep_alive_where disposes evicted owner slots" {
+test "bound children park/unpark unplaced child owner and dispose evicted owner slots" {
   let rt = @Ui.RuntimeContext::new()
   let g = rt.graph()
   let tick = g.signal(0)
@@ -447,6 +458,18 @@ test "keep_alive parks/unparks child owner and keep_alive_where disposes evicted
     update=fn(ctx, _) { ctx.set(ctx.model() + 1) },
     view=fn(h, count) { h.text("\{h.props()}:\{count}") },
   )
+  let tabs_slot : @Ui.BoundChildManySlot[
+    Unit,
+    (String, Array[String]),
+    String,
+    @Ui.NoEnv,
+  ] = tab_child.bind_child_many("parked-tabs", keys=fn(st, _p) { st.1 }, props=fn(
+    _st,
+    _p,
+    k,
+  ) {
+    k
+  })
   let host : @Ui.UiComp[Unit, (String, Array[String]), String, @Ui.NoEnv] = @Ui.UiComp::make(
     "ParkedTabsHost",
     init=fn(ctx) { ctx.set(("a", ["a", "b"])) },
@@ -458,31 +481,28 @@ test "keep_alive parks/unparks child owner and keep_alive_where disposes evicted
         ctx.set((msg, open))
       }
     },
-    view=fn(h, st) {
-      let (cur, open) = st
-      h.keep_alive_where(alive=k => open.contains(k), fn(kh) {
-        kh.child(tab_child, cur, key=cur)
-      })
-    },
+    children=[tabs_slot.decl()],
+    view=fn(h, st) { tabs_slot.place(h, st.0) },
   )
   let tree = @Ui.MountedTree::mount(host, (), rt)
+  // Both a and b start with parent (2 init hits); first render places a and parks b!
   assert_eq(extract_text(tree.render()), "a:0")
-  assert_eq(hits.val, 1)
-  // While active, tick wakes child a's effect.
-  ignore(tick.set(1))
   assert_eq(hits.val, 2)
-  // Switch to tab b -> tab a is parked (its effect pauses while offscreen!), tab b mounts (hits=3).
+  // While a is placed and b is parked, tick only wakes a (+1 -> 3).
+  ignore(tick.set(1))
+  assert_eq(hits.val, 3)
+  // Switch to tab b -> b unparks & flushes dirty effect (+1 -> 4), a parks!
   tree.send("b")
   assert_eq(extract_text(tree.render()), "b:0")
-  assert_eq(hits.val, 3)
-  // While tab a is parked, tick only wakes active tab b (+1 -> 4), NOT parked tab a!
-  ignore(tick.set(2))
   assert_eq(hits.val, 4)
-  // Revive tab a -> tab a unparks and flushes dirty effect (+1 -> 5); tab b parks.
+  // While tab a is parked, tick only wakes active tab b (+1 -> 5), NOT parked tab a!
+  ignore(tick.set(2))
+  assert_eq(hits.val, 5)
+  // Revive tab a -> tab a unparks and flushes dirty effect (+1 -> 6); tab b parks.
   tree.send("a")
   assert_eq(extract_text(tree.render()), "a:0")
-  assert_eq(hits.val, 5)
-  // Evict tab a via keep_alive_where -> tab a disposed, tree disposed -> zero leaked slots!
+  assert_eq(hits.val, 6)
+  // Evict tab a from keys -> tab a disposed, tree disposed -> zero leaked slots!
   tree.send("close-a")
   ignore(tree.render())
   tree.dispose()

@@ -125,3 +125,93 @@ test "UiHtml table and SVG builders render expected tags" {
     ),
   )
 }
+
+///|
+test "UiHtml #11284 parse_markdown_lenient supports task lists, diagnostics, #11428 nesting limit, and #11430 linear parsing" {
+  let md =
+    #|- [ ] buy milk
+    #|- [x] ship release
+    #|
+    #|Bad link: [click](javascript:alert(1))
+  let parsed = @UiHtml.parse_markdown_lenient(md)
+  assert_eq(parsed.problems.length(), 1)
+  assert_eq(parsed.problems[0].line, 4)
+  let comp : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @UiHtml.component(
+    "TaskMd",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, _) { ctx.set(()) },
+    view=fn(_h, _) { @UiHtml.markdown_document_to_view(parsed.document) },
+  )
+  let html = @UiHtml.render_to_html_sync(comp, ()).html()
+  assert_true(html.contains("<input type=\"checkbox\" disabled"))
+  assert_true(html.contains("buy milk"))
+  assert_true(html.contains("ship release"))
+  assert_false(html.contains("javascript:"))
+
+  // #11428: Deeply nested blockquotes (> 100 levels) do not stack overflow and record a problem!
+  let deep = StringBuilder()
+  for _ in 0..<250 {
+    deep.write_string("> ")
+  }
+  deep.write_string("deep")
+  let deep_parsed = @UiHtml.parse_markdown_lenient(deep.to_string())
+  assert_true(deep_parsed.problems.length() >= 1)
+  assert_eq(deep_parsed.problems[0].line, 1)
+
+  // #11430: Pathological long unclosed constructs parse linearly without hanging!
+  let open_brackets = StringBuilder()
+  for _ in 0..<20_000 {
+    open_brackets.write_char('[')
+  }
+  open_brackets.write_string("[a](https://example.com)")
+  let p_brackets = @UiHtml.parse_markdown_lenient(open_brackets.to_string())
+  assert_eq(p_brackets.document.blocks.length(), 1)
+
+  let unclosed_links = StringBuilder()
+  for _ in 0..<5_000 {
+    unclosed_links.write_string("[a](b")
+  }
+  let p_unclosed = @UiHtml.parse_markdown_lenient(unclosed_links.to_string())
+  assert_eq(p_unclosed.document.blocks.length(), 1)
+
+  // Link destination with >32 nested parens remains plain text (#11430)
+  let deep_parens = StringBuilder()
+  deep_parens.write_string("[lbl](")
+  for _ in 0..<35 {
+    deep_parens.write_char('(')
+  }
+  deep_parens.write_string("x")
+  for _ in 0..<35 {
+    deep_parens.write_char(')')
+  }
+  deep_parens.write_char(')')
+  let p_parens = @UiHtml.parse_markdown_lenient(deep_parens.to_string())
+  match p_parens.document.blocks[0] {
+    @UiHtml.Paragraph([@UiHtml.Text(_)]) => ()
+    _ => abort("expected >32 nested parens link to stay plain text")
+  }
+}
+
+///|
+test "UiHtml component and emit_component forward bound children cleanly" {
+  let badge : @Ui.UiEmitComp[String, Int32, Unit, String, @Ui.NoEnv] = @UiHtml.emit_component(
+    "HtmlBadge",
+    init=fn(ctx) { ctx.set(1) },
+    update=fn(ctx, _) { ctx.set(ctx.model() + 1).emit("ping:" + ctx.props()) },
+    view=fn(h, m) { @UiHtml.span(h).text_child("\{h.props()}:\{m}") },
+  )
+  let slot : @Ui.BoundChildSlot[Unit, Unit, Unit, @Ui.NoEnv] = badge.bind_child(
+    "badge",
+    props=fn(_, _) { "ok" },
+    on_emit=fn(_) { None },
+  )
+  let page : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @UiHtml.component(
+    "HtmlPage",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, _) { ctx.set(()) },
+    children=[slot.decl()],
+    view=fn(h, _) { @UiHtml.div(h).children([slot.place(h)]) },
+  )
+  let html = @UiHtml.render_to_html_sync(page, ()).html()
+  assert_true(html.contains("<span>ok:1</span>"))
+}

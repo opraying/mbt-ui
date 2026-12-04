@@ -3,7 +3,7 @@
 ///|
 /// Return the current `opraying/ui` SDK version string.
 pub fn version() -> String {
-  "0.4.0"
+  "0.5.0"
 }
 
 ///|
@@ -51,12 +51,13 @@ pub(all) enum HandlerRunner {
 }
 
 ///|
-/// Internal layer entry binding a `CmdService`, `QueryKey`, `Feature`, or `QueryPersistence` handler.
+/// Internal layer entry binding a `CmdService`, `QueryKey`, `Feature`, `QueryPersistence`, or scoped `QueryCache`.
 pub(all) enum LayerEntry {
   CmdHandler(Int32, HandlerRunner)
   QueryHandler(Int32, HandlerRunner)
   FeatureHandler(Int32, FeatureMounter)
   QueryPersistenceLayer(QueryStore, QueryPersistenceConfig)
+  ScopedQueryCache
 }
 
 ///|

@@ -774,6 +774,32 @@ fn v_row_of(layout : VirtualLayoutData, index : Int32) -> Int32 {
 }
 
 ///|
+/// Return whether the viewport offset has reached (or passed) the end boundary within `threshold` (`#11213`).
+/// `scroll_limit` should be the viewport's full scroll length (including padding and trailing content),
+/// or the list's total length when using an external scroll container.
+pub fn Virtualizer::is_at_end(
+  offset~ : Double,
+  height~ : Double,
+  scroll_limit~ : Double,
+  threshold~ : Double = VIRTUALIZER_EDGE_THRESHOLD,
+) -> Bool {
+  if scroll_limit <= height {
+    true
+  } else {
+    offset + height >= scroll_limit - threshold
+  }
+}
+
+///|
+fn v_end_edge(model : VirtualizerModel, layout : VirtualLayoutData) -> Double {
+  if model.length_val > layout.total {
+    model.length_val
+  } else {
+    layout.total
+  }
+}
+
+///|
 fn v_resting_band(
   model : VirtualizerModel,
   props : VirtualizerProps,
@@ -786,9 +812,10 @@ fn v_resting_band(
     None => None
     Some(pos) => {
       if Virtualizer::end_threshold(props) is Some(_) && model.at_end_val {
+        let end_edge = v_end_edge(model, layout)
         return Some({
-          start: layout.total - model.height_val,
-          end: layout.total,
+          start: v_max_f(0.0, end_edge - model.height_val),
+          end: end_edge,
         })
       }
       let idx = v_resolve(props, { index: pos.index, key: pos.key, }, true).unwrap_or(
@@ -930,7 +957,7 @@ fn v_pending_band(
     None =>
       match pending.offset {
         Some(off) => off
-        None => layout.total - height
+        None => v_max_f(0.0, v_end_edge(model, layout) - height)
       }
   }
   { start, end: start + height, }

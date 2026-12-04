@@ -1008,6 +1008,7 @@ pub fn current_browser_url() -> String {
 ///|
 /// Mount `comp` inside an existing `@Dom.Element`, optionally seeding SSR `hydrated_state`.
 /// When `hydrate` is `true` and `container` already contains SSR markup, existing DOM nodes are adopted in place.
+/// `restore` controls history state restore (`#11209`, defaults to `true`).
 pub fn[Props, Model, Msg] mount_in_element(
   doc : @Dom.Document,
   container : @Dom.Element,
@@ -1016,10 +1017,12 @@ pub fn[Props, Model, Msg] mount_in_element(
   hydrated_state? : Json,
   hydrate~ : Bool = false,
   intercept_links~ : Bool = true,
+  restore~ : Bool = true,
 ) -> MountedDomRoot[Model, Msg] {
   let rt = @Ui.RuntimeContext::new(
     initial_url=current_browser_url(),
     hydrated_state?,
+    restore~,
   )
   let refs : Map[String, @Dom.Element] = Map([])
   let live_children : Ref[Array[LiveDom]] = Ref([])
@@ -1177,6 +1180,15 @@ pub fn[Props, Model, Msg] mount_in_element(
   }
   // 2. Document-level Escape key routing for open top-layer popovers when focus is outside the dialog.
   let doc_et : @Event.EventTarget = doc.as_any().cast()
+  // 2b. Flush persisted queries when the document becomes hidden (`#11212`).
+  extra_subs.push(
+    doc_et.on("visibilitychange", fn(_) {
+      let state_any = doc.as_any().get_prop("visibilityState")
+      let is_hidden = !@JsRuntime.is_nullish(state_any) &&
+        state_any.to_string() == "hidden"
+      rt.set_visible(!is_hidden)
+    }),
+  )
   extra_subs.push(
     doc_et.on("keydown", fn(raw_ev) {
       if open_popovers.is_empty() {
@@ -1326,6 +1338,7 @@ pub fn[Props, Model, Msg] mount_by_id(
   comp : @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv],
   props : Props,
   intercept_links~ : Bool = true,
+  restore~ : Bool = true,
 ) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError {
   let el = doc.get_element_by_id(id) catch {
     err => raise DomOperationFailed(err.to_string())
@@ -1339,6 +1352,7 @@ pub fn[Props, Model, Msg] mount_by_id(
         props,
         hydrate=false,
         intercept_links~,
+        restore~,
       )
     None => raise ElementNotFound(id)
   }
@@ -1354,6 +1368,7 @@ pub fn[Props, Model, Msg] hydrate_by_id(
   props : Props,
   script_id~ : String = @UiHtml.HYDRATION_SCRIPT_ID,
   intercept_links~ : Bool = true,
+  restore~ : Bool = true,
 ) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError {
   let el = doc.get_element_by_id(id) catch {
     err => raise DomOperationFailed(err.to_string())
@@ -1381,6 +1396,7 @@ pub fn[Props, Model, Msg] hydrate_by_id(
         hydrated_state=state,
         hydrate=true,
         intercept_links~,
+        restore~,
       )
     None =>
       mount_in_element(
@@ -1390,6 +1406,7 @@ pub fn[Props, Model, Msg] hydrate_by_id(
         props,
         hydrate=true,
         intercept_links~,
+        restore~,
       )
   }
 }
@@ -1403,6 +1420,7 @@ pub fn[Props, Model, Msg] hydrate_or_mount_by_id(
   props : Props,
   script_id~ : String = @UiHtml.HYDRATION_SCRIPT_ID,
   intercept_links~ : Bool = true,
+  restore~ : Bool = true,
 ) -> MountedDomRoot[Model, Msg] raise UiHtmlMountError {
-  hydrate_by_id(doc, id, comp, props, script_id~, intercept_links~)
+  hydrate_by_id(doc, id, comp, props, script_id~, intercept_links~, restore~)
 }

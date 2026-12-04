@@ -259,7 +259,7 @@ test "Stream query from PubSub and reactivity_keys tag invalidation" {
 }
 
 ///|
-test "KeepAliveScope isolates sibling scopes and RuntimeContext slow-phase profiler fires" {
+test "BoundChildSlot isolates sibling optional bindings and RuntimeContext slow-phase profiler fires" {
   let init_count_a = Ref(0)
   let init_count_b = Ref(0)
   let leaf_a = @Ui.UiComp::make(
@@ -280,32 +280,34 @@ test "KeepAliveScope isolates sibling scopes and RuntimeContext slow-phase profi
     update=fn(ctx, _msg : Unit) { ctx.set(ctx.model()) },
     view=fn(h, m) { h.text("B:" + m.to_string()) },
   )
-  let evict_a = Ref(false)
-  let scope_a = @Ui.KeepAliveScope::make("scope-a", alive=fn(_) { !evict_a.val })
-  let scope_b = @Ui.KeepAliveScope::make("scope-b", alive=fn(_) { true })
-
+  // (show, bind_a)
+  let slot_a : @Ui.BoundChildSlot[Unit, (Bool, Bool), (Bool, Bool), @Ui.NoEnv] = leaf_a.bind_child_opt(
+    "leaf-a",
+    props=fn(st, _p) { if st.1 { Some(()) } else { None } },
+  )
+  let slot_b : @Ui.BoundChildSlot[Unit, (Bool, Bool), (Bool, Bool), @Ui.NoEnv] = leaf_b.bind_child(
+    "leaf-b",
+    props=fn(_st, _p) { () },
+  )
   let host = @Ui.UiComp::make(
     "ScopeHost",
-    init=fn(ctx) { ctx.set(true) },
-    update=fn(ctx, show : Bool) { ctx.set(show) },
-    view=fn(h, show) {
+    init=fn(ctx) { ctx.set((true, true)) },
+    update=fn(ctx, next : (Bool, Bool)) { ctx.set(next) },
+    children=[slot_a.decl(), slot_b.decl()],
+    view=fn(h, st) {
       h
       .el("div")
       .children([
-        h.keep_alive_scoped(scope_a, fn(kh) {
-          if show {
-            kh.child(leaf_a, (), key="k1")
-          } else {
-            @Ui.ViewNode::empty()
-          }
-        }),
-        h.keep_alive_scoped(scope_b, fn(kh) {
-          if show {
-            kh.child(leaf_b, (), key="k1")
-          } else {
-            @Ui.ViewNode::empty()
-          }
-        }),
+        if st.0 {
+          slot_a.place(h)
+        } else {
+          @Ui.ViewNode::empty()
+        },
+        if st.0 {
+          slot_b.place(h)
+        } else {
+          @Ui.ViewNode::empty()
+        },
       ])
     },
   )
@@ -319,13 +321,11 @@ test "KeepAliveScope isolates sibling scopes and RuntimeContext slow-phase profi
   assert_eq(init_count_b.val, 1)
   assert_true(timings.length() >= 2)
 
-  // Hide both and evict scope_a only -> leaf_a disposed, leaf_b stays parked!
-  evict_a.val = true
-  tree.send(false)
+  // Hide both and unbind leaf_a only -> leaf_a disposed, leaf_b stays parked!
+  tree.send((false, false))
   ignore(tree.render())
-  // Show both again -> leaf_a re-mounts (init_count=2), leaf_b revives (init_count=1)!
-  evict_a.val = false
-  tree.send(true)
+  // Show both & rebind leaf_a -> leaf_a re-mounts (init_count=2), leaf_b revives (init_count=1)!
+  tree.send((true, true))
   ignore(tree.render())
   assert_eq(init_count_a.val, 2)
   assert_eq(init_count_b.val, 1)

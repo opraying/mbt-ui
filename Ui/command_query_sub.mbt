@@ -495,7 +495,13 @@ pub fn[Args, A, E : Error, R] CmdService::to_layer_sync(
 }
 
 ///|
-/// Internal descriptor for a declarative component query slot evaluated against `(Props, Model)`.
+/// Create a `Layer[NoEnv]` providing an isolated query cache scoped to the component subtree (`#11229`).
+pub fn query_cache_layer() -> Layer[NoEnv] {
+  Layer::single(ScopedQueryCache)
+}
+
+///|
+/// Internal descriptor for a declarative component query slot evaluated against `(Props, Model, SharedReads)`.
 pub struct CompQuery[Props, Model] {
   slot_name : String
   query_id : Int32
@@ -503,7 +509,7 @@ pub struct CompQuery[Props, Model] {
   stale_time_ms : Int64
   persist : Bool
   reactivity_keys : Array[String]
-  args_fn : (Props, Model) -> (String, Dyn)?
+  args_fn : (Props, Model, SharedReads) -> (String, Dyn)?
   encode_value : ((Dyn) -> Json?)?
   decode_value : ((Json) -> Dyn?)?
   pack_initial : () -> Dyn
@@ -702,6 +708,17 @@ pub fn[Args, A, E, Props, Model] QueryKey::slot(
   slot_name : String,
   select_args : (Props, Model) -> Args?,
 ) -> QuerySlot[Props, Model, A, E] {
+  self.slot_with_reads(slot_name, fn(p, m, _reads) { select_args(p, m) })
+}
+
+///|
+/// Bind this `QueryKey` to a component slot name (`QuerySlot`) with an argument selector that can read
+/// ancestor `SharedSlot` values via `SharedReads` (`#11288`).
+pub fn[Args, A, E, Props, Model] QueryKey::slot_with_reads(
+  self : QueryKey[Args, A, E],
+  slot_name : String,
+  select_args : (Props, Model, SharedReads) -> Args?,
+) -> QuerySlot[Props, Model, A, E] {
   let args_slot = self.args_slot
   let ok_slot = self.ok_slot
   let err_slot = self.err_slot
@@ -737,8 +754,8 @@ pub fn[Args, A, E, Props, Model] QueryKey::slot(
     stale_time_ms: self.stale_time_ms,
     persist: self.persist,
     reactivity_keys: self.reactivity_keys,
-    args_fn: fn(p, m) {
-      match select_args(p, m) {
+    args_fn: fn(p, m, reads) {
+      match select_args(p, m, reads) {
         Some(a) => Some((encode_args(a), args_slot.pack(a)))
         None => None
       }
@@ -941,6 +958,17 @@ pub fn[Args, A, E, Props, Model] BoundQuery::slot(
 }
 
 ///|
+/// Bind this `BoundQuery` into a typed component `QuerySlot` whose argument selector
+/// can read ancestor `SharedSlot` values via `SharedReads` (`#11288`).
+pub fn[Args, A, E, Props, Model] BoundQuery::slot_with_reads(
+  self : BoundQuery[Args, A, E],
+  slot_name : String,
+  select_args : (Props, Model, SharedReads) -> Args?,
+) -> QuerySlot[Props, Model, A, E] {
+  self.key.slot_with_reads(slot_name, select_args)
+}
+
+///|
 /// Strongly-typed handle pairing a `CompQuery` declaration with typed reads from `ViewCtx`.
 pub struct QuerySlot[Props, Model, A, E] {
   priv slot_name : String
@@ -1007,6 +1035,7 @@ pub enum SubKind[Msg] {
   RouterSub((String) -> Msg?)
   RouterBlockedSub((BlockedAttempt) -> Msg?)
   RouterSettledSub((SettledNav) -> Msg)
+  RouterUnsettledSub
 }
 
 ///|
@@ -1110,6 +1139,7 @@ pub fn[A, B, R] SubItem::map(
       })
     RouterSettledSub(on_settled) =>
       RouterSettledSub(fn(nav) { f(on_settled(nav)) })
+    RouterUnsettledSub => RouterUnsettledSub
   }
   { key: self.key, kind: mapped, phantom: self.phantom, }
 }

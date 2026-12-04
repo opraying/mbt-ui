@@ -392,4 +392,204 @@ test "SortableList, ToastQueueState, Avatar, Meter, Separator, and Virtualizer-b
   assert_eq(pinned_ref.val, Some(0))
   assert_true(vlist.text_of().contains("row-0"))
   assert_true(vlist.text_of().contains("row-10"))
+  // #11210: viewport & content emit overflow-anchor:none so scroll anchoring never cuts short smooth followEnd!
+  match vlist.to_vnode() {
+    @Ui.Element(attrs~, children~, ..) => {
+      let mut has_vp_anchor = false
+      for pair in attrs {
+        if pair.0 == "style" && pair.1.contains("overflow-anchor:none") {
+          has_vp_anchor = true
+        }
+      }
+      assert_true(has_vp_anchor)
+      match children[0] {
+        @Ui.Element(attrs=cattrs, ..) => {
+          let mut has_content_anchor = false
+          for pair in cattrs {
+            if pair.0 == "style" && pair.1.contains("overflow-anchor:none") {
+              has_content_anchor = true
+            }
+          }
+          assert_true(has_content_anchor)
+        }
+        _ => abort("expected content element")
+      }
+    }
+    _ => abort("expected viewport element")
+  }
+}
+
+///|
+test "#11258 ToastProvider swipe_distance and swipe_velocity thresholds" {
+  let (q0, id1) = @UiKit.ToastQueueState::empty().enqueue("Alert", now_ms=0L)
+  // Custom swipe_distance=80px: 50px slow drag does NOT dismiss
+  let q_stay = q0.dismiss_by_swipe(
+    id1,
+    50.0,
+    0.0,
+    swipe_distance=80.0,
+    swipe_velocity=0.8,
+    velocity=0.2,
+  )
+  assert_eq(q_stay.visible().length(), 1)
+  // Fast flick (15px >= 10px min and velocity=0.9 >= 0.8) DOES dismiss!
+  let q_flick = q0.dismiss_by_swipe(
+    id1,
+    15.0,
+    0.0,
+    swipe_distance=80.0,
+    swipe_velocity=0.8,
+    velocity=0.9,
+  )
+  assert_eq(q_flick.visible().length(), 0)
+  // Too-short flick (< 10px) does NOT dismiss even at high velocity
+  let q_short = q0.dismiss_by_swipe(
+    id1,
+    8.0,
+    0.0,
+    swipe_distance=80.0,
+    swipe_velocity=0.5,
+    velocity=2.0,
+  )
+  assert_eq(q_short.visible().length(), 1)
+
+  let h : @Ui.ViewCtx[Unit] = @Ui.ViewCtx::make(())
+  let seen_dist = Ref(0.0)
+  let seen_vel = Ref(0.0)
+  let _ : @Ui.ViewNode[String, @Ui.NoEnv] = @UiKit.toast_provider(
+    h,
+    state=q0,
+    on_dismiss=fn(id) { id },
+    swipe_distance=64.0,
+    swipe_velocity=0.75,
+    view=fn(parts) {
+      seen_dist.val = parts.swipe_distance()
+      seen_vel.val = parts.swipe_velocity()
+      parts.viewport(h.el("div")).to_node()
+    },
+  )
+  assert_eq(seen_dist.val, 64.0)
+  assert_eq(seen_vel.val, 0.75)
+}
+
+///|
+test "#11380 Dialog and Drawer nest only under an open parent" {
+  let h : @Ui.ViewCtx[Unit] = @Ui.ViewCtx::make(())
+  // Under a closed parent -> NOT nested!
+  let closed_child_nested = Ref(true)
+  let _ : @Ui.ViewNode[Bool, @Ui.NoEnv] = @UiKit.dialog(
+    h,
+    open=true,
+    parent_open=false,
+    on_open_change=fn(b) { b },
+    view=fn(parts) {
+      closed_child_nested.val = parts.is_nested()
+      parts.popup(h.el("div")).to_node()
+    },
+  )
+  assert_false(closed_child_nested.val)
+
+  // Under an open grandparent with a closed middle dialog in between -> grandchild IS nested!
+  let mid_stacked = Ref(false)
+  let grand_nested = Ref(false)
+  let _ : @Ui.ViewNode[Bool, @Ui.NoEnv] = @UiKit.dialog(
+    h,
+    open=false,
+    parent_open=true,
+    on_open_change=fn(b) { b },
+    view=fn(mid) {
+      mid_stacked.val = mid.is_stacked()
+      @UiKit.dialog(
+        h,
+        open=true,
+        parent_open=mid.is_stacked(),
+        on_open_change=fn(b) { b },
+        view=fn(grand) {
+          grand_nested.val = grand.is_nested()
+          grand.popup(h.el("div")).to_node()
+        },
+      )
+    },
+  )
+  assert_true(mid_stacked.val)
+  assert_true(grand_nested.val)
+
+  // Drawer opt-out (`nested=false`) prevents nesting even under open parent
+  let drawer_nested = Ref(true)
+  let _ : @Ui.ViewNode[Bool, @Ui.NoEnv] = @UiKit.drawer(
+    h,
+    open=true,
+    parent_open=true,
+    nested=false,
+    on_open_change=fn(b) { b },
+    view=fn(parts) {
+      drawer_nested.val = parts.is_nested()
+      parts.popup(h.el("div")).to_node()
+    },
+  )
+  assert_false(drawer_nested.val)
+  assert_true(@UiKit.nested_overlay_stacked(parent_open=true, self_open=false))
+  assert_false(
+    @UiKit.nested_overlay_stacked(
+      parent_open=true,
+      self_open=false,
+      nested=false,
+    ),
+  )
+}
+
+///|
+test "#11393 SortableList pointer drag and SortableGroup cross-list moves (including empty list)" {
+  // Pointer drag on SortableListState
+  let sl = @UiKit.SortableListState::make(["x", "y", "z"])
+    .pointer_down(2)
+    .pointer_move(0)
+    .pointer_up()
+  assert_eq(sl.items(), ["z", "x", "y"])
+
+  // SortableGroup cross-list moves via pointer drag into an empty list!
+  let g0 = @UiKit.SortableGroupState::make([
+    ("todo", ["write", "test"]),
+    ("doing", []),
+    ("done", ["plan"]),
+  ])
+  let (g1, move1) = g0.start_drag("write").drag_over("doing", 0).drop()
+  assert_eq(g1.list_items("todo"), ["test"])
+  assert_eq(g1.list_items("doing"), ["write"])
+  assert_eq(
+    move1,
+    Some({
+      id: "write",
+      from: { list: "todo", index: 0, },
+      to: { list: "doing", index: 0, },
+    }),
+  )
+  // Keyboard cross-list move from "doing" -> "done" via Space + ArrowRight
+  let (g2, _, h1) = g1.handle_key("write", " ")
+  assert_true(h1)
+  let (g3, move2, h2) = g2.handle_key("write", "ArrowRight")
+  assert_true(h2)
+  assert_eq(g3.list_items("doing"), [])
+  assert_eq(g3.list_items("done"), ["write", "plan"])
+  assert_true(move2 is Some(_))
+
+  let h : @Ui.ViewCtx[Unit] = @Ui.ViewCtx::make(())
+  let node : @Ui.ViewNode[@UiKit.SortableGroupState, @Ui.NoEnv] = @UiKit.sortable_group(
+    h,
+    state=g3,
+    on_state_change=fn(st, _) { st },
+    view=fn(parts) {
+      parts
+      .root(h.el("div"))
+      .children([
+        parts
+        .list(h.el("ul"), "done")
+        .children([
+          parts.item(h.el("li"), "write").text_child("write"),
+          parts.item(h.el("li"), "plan").text_child("plan"),
+        ]),
+      ])
+    },
+  )
+  assert_eq(node.text_of(), "writeplan")
 }
