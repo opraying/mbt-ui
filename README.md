@@ -14,15 +14,26 @@ A view is data. A component updates a model and returns the next view. Signals f
 
 ## Example
 
-`examples/hello` is the module smoke test. `examples/tasks` is a task list with server rendering and a client. A program starts by naming the UI package:
+A component holds a model and returns a view. This fragment is the shape of the HTML tests; it renders without a browser:
 
 ```moonbit
-fn main {
-  println("opraying/ui")
+struct Counter {
+  count : Int32
 }
+
+fn hello() -> @Ui.UiComp[Unit, Counter, Unit, @Ui.NoEnv] {
+  @UiHtml.component(
+    "Counter",
+    init=fn(ctx) { ctx.set({ count: 0 }) },
+    update=fn(ctx, _) { ctx.set(ctx.model()) },
+    view=fn(h, m) { @UiHtml.button(h).text_child("\{m.count}") },
+  )
+}
+
+let html = @UiHtml.render_to_html_sync(hello(), ()).html()
 ```
 
-Run `moon run examples/hello` on `native` or `js`. The task example is the one to read for routes, views, and hydration.
+`examples/tasks` is a task list with server rendering and a client. That example is the one to read for routes, views, and hydration.
 
 ## Packages
 
