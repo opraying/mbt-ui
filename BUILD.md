@@ -6,7 +6,7 @@ Invariants live in [`AGENTS.md`](AGENTS.md).
 ## 1. Prerequisites
 
 - MoonBit toolchain (`moon` / `moonc` v0.10.22+).
-- Registry dependency `opraying/js@0.2.0` available via `MOON_HOME` (for `--target js` browser DOM packages; `--target native` core packages have zero FFI dependencies).
+- Registry dependency `opraying/js@0.2.2` available via `MOON_HOME` (for `--target js` browser DOM packages; `--target native` core packages have zero FFI dependencies).
 
 ## 2. Unified CLI and Forced Recipes
 
