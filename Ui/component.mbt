@@ -2411,6 +2411,39 @@ fn[Props, Model, Msg, R] mount_comp_instance(
 }
 
 ///|
+fn[Msg] make_queued_dispatcher(
+  disposed : Ref[Bool],
+  handle_one : (Msg) -> Unit,
+) -> (Msg) -> Unit {
+  let in_dispatch : Ref[Bool] = { val: false }
+  let pending_msgs : Array[Msg?] = []
+  fn(first_msg) {
+    if disposed.val {
+      return
+    }
+    pending_msgs.push(Some(first_msg))
+    if in_dispatch.val {
+      return
+    }
+    in_dispatch.val = true
+    defer {
+      in_dispatch.val = false
+      pending_msgs.clear()
+    }
+    let mut head = 0
+    while head < pending_msgs.length() && !disposed.val {
+      let slot = pending_msgs[head]
+      pending_msgs[head] = None
+      head += 1
+      match slot {
+        Some(msg) => handle_one(msg)
+        None => ()
+      }
+    }
+  }
+}
+
+///|
 fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
   comp : UiComp[Props, Model, Msg, R],
   props_dyn : Dyn,
@@ -2534,7 +2567,8 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       (bentry.inst.sync_subs_fn)()
     }
   }
-  dispatch_ref.val = fn(msg) {
+  let child_disposed : Ref[Bool] = { val: false }
+  dispatch_ref.val = make_queued_dispatcher(child_disposed, fn(msg) {
     rt.record(path, "msg", comp.name)
     dirty.val = true
     eval_comp_queries(
@@ -2571,7 +2605,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       fn(m) { (dispatch_ref.val)(m) },
       my_shared,
     )
-  }
+  })
   sync_bound()
   sync_queries()
   sync_subs()
@@ -2666,6 +2700,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       }
     },
     dispose_fn: () => {
+      child_disposed.val = true
       for _, stop in active_subs {
         stop()
       }
@@ -3174,7 +3209,8 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       (bentry.inst.sync_subs_fn)()
     }
   }
-  dispatch_ref.val = fn(msg) {
+  let root_disposed : Ref[Bool] = { val: false }
+  dispatch_ref.val = make_queued_dispatcher(root_disposed, fn(msg) {
     let upd_t0 = @async.now()
     eval_comp_queries(
       rt,
@@ -3212,7 +3248,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       fn(m) { (dispatch_ref.val)(m) },
       my_shared,
     )
-  }
+  })
   sync_bound()
   sync_queries()
   sync_subs()
@@ -3284,6 +3320,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       sync_subs()
     },
     dispose_fn: () => {
+      root_disposed.val = true
       for _, stop in active_subs {
         stop()
       }
