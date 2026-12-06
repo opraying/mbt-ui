@@ -1022,7 +1022,7 @@ pub struct RuntimeContext {
   priv cmd_handlers : Map[Int32, HandlerRunner]
   priv query_handlers : Map[Int32, HandlerRunner]
   priv feature_handlers : Map[Int32, FeatureMounter]
-  priv mut persistence : QueryPersistenceState?
+  priv mut persistence : QueryPersistenceOps?
   priv root_cache : QueryCacheState
   priv mut current_cache : QueryCacheState
   priv hydrated_queries : Map[String, Json]
@@ -1159,14 +1159,14 @@ pub fn RuntimeContext::set_persistence(
   store : QueryStore,
   config : QueryPersistenceConfig,
 ) -> Unit {
-  self.persistence = Some(QueryPersistenceState::load(store, config))
+  self.persistence = Some((store.load_persistence)(store, config))
 }
 
 ///|
 /// Flush any batched dirty persisted query writes immediately to the backing `QueryStore` (`#11212`).
 pub fn RuntimeContext::flush_persisted_queries(self : RuntimeContext) -> Unit {
   match self.persistence {
-    Some(ps) => ps.flush()
+    Some(ps) => (ps.flush)()
     None => ()
   }
 }
@@ -1565,7 +1565,7 @@ fn[Props, Model] eval_comp_queries(
         if !cache.entries.contains(cache_key) && q.persist {
           match (rt.persistence, q.decode_value) {
             (Some(ps), Some(dec)) =>
-              match ps.restore_json(q.query_name, args_str) {
+              match (ps.restore_json)(q.query_name, args_str) {
                 Some((pj, ts)) =>
                   match dec(pj) {
                     Some(ok_dyn) =>
@@ -1576,7 +1576,7 @@ fn[Props, Model] eval_comp_queries(
                         in_flight: false,
                         ok_json: Some(pj),
                       }
-                    None => ps.drop_entry(q.query_name, args_str)
+                    None => (ps.drop_entry)(q.query_name, args_str)
                   }
                 None => ()
               }
@@ -1615,7 +1615,7 @@ fn[Props, Model] eval_comp_queries(
                   if q.persist {
                     match (rt.persistence, j) {
                       (Some(ps), Some(val_json)) =>
-                        ps.save_success(
+                        (ps.save_success)(
                           q.query_name,
                           args_str,
                           val_json,
@@ -1661,7 +1661,7 @@ fn[Props, Model] eval_comp_queries(
                     if q.persist {
                       match (rt.persistence, j) {
                         (Some(ps), Some(val_json)) =>
-                          ps.save_success(
+                          (ps.save_success)(
                             q.query_name,
                             args_str,
                             val_json,
@@ -1726,7 +1726,7 @@ fn[Props, Model] eval_comp_queries(
                     if q.persist {
                       match (rt.persistence, j) {
                         (Some(ps), Some(val_json)) =>
-                          ps.save_success(
+                          (ps.save_success)(
                             q.query_name,
                             args_str,
                             val_json,
@@ -2415,7 +2415,7 @@ fn[Msg] make_queued_dispatcher(
   disposed : Ref[Bool],
   handle_one : (Msg) -> Unit,
 ) -> (Msg) -> Unit {
-  let in_dispatch : Ref[Bool] = { val: false }
+  let in_dispatch : Ref[Bool] = { val: false, }
   let pending_msgs : Array[Msg?] = []
   fn(first_msg) {
     if disposed.val {
@@ -2567,7 +2567,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       (bentry.inst.sync_subs_fn)()
     }
   }
-  let child_disposed : Ref[Bool] = { val: false }
+  let child_disposed : Ref[Bool] = { val: false, }
   dispatch_ref.val = make_queued_dispatcher(child_disposed, fn(msg) {
     rt.record(path, "msg", comp.name)
     dirty.val = true
@@ -3209,7 +3209,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       (bentry.inst.sync_subs_fn)()
     }
   }
-  let root_disposed : Ref[Bool] = { val: false }
+  let root_disposed : Ref[Bool] = { val: false, }
   dispatch_ref.val = make_queued_dispatcher(root_disposed, fn(msg) {
     let upd_t0 = @async.now()
     eval_comp_queries(

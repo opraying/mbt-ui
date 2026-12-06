@@ -1,6 +1,14 @@
 /// - **Overlay**: raii-async — Pure-MoonBit `QueryStore` adapter and `QueryPersistence` for offline-resilient stale-while-revalidate query caching (`native + js`).
 
 ///|
+priv struct QueryPersistenceOps {
+  restore_json : (String, String) -> (Json, Int64)?
+  drop_entry : (String, String) -> Unit
+  flush : () -> Unit
+  save_success : (String, String, Json, Int64, Bool) -> Unit
+}
+
+///|
 /// Host-agnostic key-value persistence adapter used by `QueryPersistence` (e.g. memory,
 /// browser `localStorage`, or native file/SQLite storage).
 pub struct QueryStore {
@@ -8,6 +16,7 @@ pub struct QueryStore {
   priv set_fn : (String, String) -> Unit
   priv remove_fn : (String) -> Unit
   priv keys_fn : () -> Array[String]
+  priv load_persistence : (QueryStore, QueryPersistenceConfig) -> QueryPersistenceOps
 }
 
 ///|
@@ -18,7 +27,13 @@ pub fn QueryStore::make(
   remove~ : (String) -> Unit,
   keys~ : () -> Array[String],
 ) -> QueryStore {
-  { get_fn: get, set_fn: set, remove_fn: remove, keys_fn: keys, }
+  {
+    get_fn: get,
+    set_fn: set,
+    remove_fn: remove,
+    keys_fn: keys,
+    load_persistence: QueryPersistenceState::load_ops,
+  }
 }
 
 ///|
@@ -36,6 +51,7 @@ pub fn QueryStore::memory() -> QueryStore {
       }
       out
     },
+    load_persistence: QueryPersistenceState::load_ops,
   }
 }
 
@@ -246,6 +262,22 @@ fn QueryPersistenceState::save_success(
     self.store.set(k, encode_persisted_envelope(env))
   } else {
     self.dirty[k] = env
+  }
+}
+
+///|
+fn QueryPersistenceState::load_ops(
+  store : QueryStore,
+  config : QueryPersistenceConfig,
+) -> QueryPersistenceOps {
+  let state = QueryPersistenceState::load(store, config)
+  {
+    restore_json: fn(qname, args) { state.restore_json(qname, args) },
+    drop_entry: fn(qname, args) { state.drop_entry(qname, args) },
+    flush: fn() { state.flush() },
+    save_success: fn(qname, args, val, ts, imm) {
+      state.save_success(qname, args, val, ts, imm)
+    },
   }
 }
 
