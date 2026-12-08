@@ -13,7 +13,7 @@ suberror TestApiErr {
 
 ///|
 test "opraying/ui scaffold version" {
-  assert_eq(@Ui.version(), "0.5.0")
+  assert_eq(@Ui.version(), "0.5.3")
 }
 
 ///|

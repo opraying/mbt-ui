@@ -2,7 +2,7 @@
 
 name = "opraying/ui"
 
-version = "0.5.2"
+version = "0.5.3"
 
 repository = "https://github.com/opraying/mbt-ui"
 
@@ -29,5 +29,5 @@ description = "Pure-MoonBit UI framework: Signal-backed Fractal TEA, async comma
 
 import {
   "opraying/js@0.2.2",
-  "opraying/reactive@0.1.2",
+  "opraying/reactive@0.1.3",
 }
