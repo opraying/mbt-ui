@@ -5,33 +5,66 @@
 pub const HYDRATION_SCRIPT_ID : String = "__mbt_ui_state__"
 
 ///|
-/// Escape text content for safe HTML5 interpolation.
-pub fn escape_html_text(raw : String) -> String {
-  let buf = StringBuilder()
-  for ch in raw {
-    match ch {
-      '&' => buf.write_string("&amp;")
-      '<' => buf.write_string("&lt;")
-      '>' => buf.write_string("&gt;")
-      _ => buf.write_char(ch)
+/// Append `raw` to `buf` with `&`, `<`, `>` (and `"` when `quote`) escaped.
+/// Unescaped runs are copied as raw UTF-16 code-unit ranges (lone surrogates
+/// included, exactly as the per-`Char` copy wrote them); the escaped characters
+/// are ASCII, so cutting at them never splits a surrogate pair.
+fn write_html_escaped(buf : StringBuilder, raw : String, quote : Bool) -> Unit {
+  let n = raw.length()
+  let mut start = 0
+  for i in 0..<n {
+    let rep = match raw.unsafe_get(i).to_int() {
+      38 => "&amp;"
+      60 => "&lt;"
+      62 => "&gt;"
+      34 if quote => "&quot;"
+      _ => continue
+    }
+    if i > start {
+      buf.write_substring(raw, start, i - start)
+    }
+    buf.write_string(rep)
+    start = i + 1
+  }
+  if start == 0 {
+    buf.write_string(raw)
+  } else if start < n {
+    buf.write_substring(raw, start, n - start)
+  }
+}
+
+///|
+/// First index of a character `write_html_escaped` rewrites, or `-1`.
+fn html_escape_index(raw : String, quote : Bool) -> Int32 {
+  for i in 0..<raw.length() {
+    match raw.unsafe_get(i).to_int() {
+      38 | 60 | 62 => return i
+      34 if quote => return i
+      _ => ()
     }
   }
+  -1
+}
+
+///|
+/// Escape text content for safe HTML5 interpolation.
+pub fn escape_html_text(raw : String) -> String {
+  if html_escape_index(raw, false) < 0 {
+    return raw
+  }
+  let buf = StringBuilder()
+  write_html_escaped(buf, raw, false)
   buf.to_string()
 }
 
 ///|
 /// Escape an HTML5 double-quoted attribute value.
 pub fn escape_html_attr(raw : String) -> String {
-  let buf = StringBuilder()
-  for ch in raw {
-    match ch {
-      '&' => buf.write_string("&amp;")
-      '<' => buf.write_string("&lt;")
-      '>' => buf.write_string("&gt;")
-      '"' => buf.write_string("&quot;")
-      _ => buf.write_char(ch)
-    }
+  if html_escape_index(raw, true) < 0 {
+    return raw
   }
+  let buf = StringBuilder()
+  write_html_escaped(buf, raw, true)
   buf.to_string()
 }
 
@@ -75,8 +108,8 @@ fn is_void_tag(tag : String) -> Bool {
 fn write_rendered_node(node : @Ui.RenderedNode, buf : StringBuilder) -> Unit {
   match node {
     REmpty => ()
-    RText(s) => buf.write_string(escape_html_text(s))
-    RDynText(compute) => buf.write_string(escape_html_text(compute()))
+    RText(s) => write_html_escaped(buf, s, false)
+    RDynText(compute) => write_html_escaped(buf, compute(), false)
     RFragment(items) =>
       for c in items {
         write_rendered_node(c, buf)
@@ -93,7 +126,7 @@ fn write_rendered_node(node : @Ui.RenderedNode, buf : StringBuilder) -> Unit {
         buf.write_string(pair.0)
         if pair.1 != "" {
           buf.write_string("=\"")
-          buf.write_string(escape_html_attr(pair.1))
+          write_html_escaped(buf, pair.1, true)
           buf.write_char('"')
         }
       }
@@ -106,7 +139,7 @@ fn write_rendered_node(node : @Ui.RenderedNode, buf : StringBuilder) -> Unit {
         buf.write_string(pair.0)
         if val != "" {
           buf.write_string("=\"")
-          buf.write_string(escape_html_attr(val))
+          write_html_escaped(buf, val, true)
           buf.write_char('"')
         }
       }
@@ -115,7 +148,7 @@ fn write_rendered_node(node : @Ui.RenderedNode, buf : StringBuilder) -> Unit {
         match pair {
           ("value", Str(v)) if !has_value_attr => {
             buf.write_string(" value=\"")
-            buf.write_string(escape_html_attr(v))
+            write_html_escaped(buf, v, true)
             buf.write_char('"')
           }
           ("checked", Bool(true)) => buf.write_string(" checked")
@@ -151,21 +184,21 @@ pub fn render_head_entries(entries : ArrayView[@Ui.HeadEntry]) -> String {
     match e {
       Title(t) => {
         buf.write_string("<title>")
-        buf.write_string(escape_html_text(t))
+        write_html_escaped(buf, t, false)
         buf.write_string("</title>")
       }
       Meta(name~, content~) => {
         buf.write_string("<meta name=\"")
-        buf.write_string(escape_html_attr(name))
+        write_html_escaped(buf, name, true)
         buf.write_string("\" content=\"")
-        buf.write_string(escape_html_attr(content))
+        write_html_escaped(buf, content, true)
         buf.write_string("\">")
       }
       Link(rel~, href~) => {
         buf.write_string("<link rel=\"")
-        buf.write_string(escape_html_attr(rel))
+        write_html_escaped(buf, rel, true)
         buf.write_string("\" href=\"")
-        buf.write_string(escape_html_attr(href))
+        write_html_escaped(buf, href, true)
         buf.write_string("\">")
       }
     }

@@ -919,15 +919,15 @@ pub fn FormValidator::blur(
 ///|
 fn eval_field_errors(f : FormFieldDef, value : String) -> Array[String] {
   let errs : Array[String] = []
-  let trimmed = value.trim().to_owned()
+  let blank = value.trim().is_empty()
   match f.required_msg {
-    Some(msg) if trimmed == "" => {
+    Some(msg) if blank => {
       errs.push(msg)
       return errs
     }
     _ => ()
   }
-  if trimmed != "" || f.required_msg is None {
+  if !blank || f.required_msg is None {
     for rule in f.rules {
       match (rule.check)(value) {
         Some(msg) => errs.push(msg)
@@ -944,7 +944,10 @@ pub fn FormValidator::validate(
   self : FormValidator,
   state : FormState,
 ) -> FormReport {
-  let views : Map[String, FieldView[String]] = Map([])
+  let views : Map[String, FieldView[String]] = Map(
+    [],
+    capacity=self.fields.length(),
+  )
   let mut all_valid = true
   for f in self.fields {
     let v = state.values.get(f.name).unwrap_or("")

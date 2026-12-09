@@ -388,15 +388,21 @@ fn parse_inline_ast(
 }
 
 ///|
+/// The block-prefix scanners below only inspect ASCII markers (`#`, digits,
+/// `.`, ` `, `-`, `*`, `_`), so UTF-16 code-unit offsets equal character
+/// offsets up to the marker and the remainder is an exact substring.
 fn heading_level(line : String) -> (Int32, String)? {
-  let chars = line.to_array()
+  let len = line.length()
   let mut hashes = 0
-  while hashes < chars.length() && hashes < 6 && chars[hashes] == '#' {
+  while hashes < len && hashes < 6 && line.unsafe_get(hashes) == '#' {
     hashes += 1
   }
-  if hashes > 0 && hashes < chars.length() && chars[hashes] == ' ' {
+  if hashes > 0 && hashes < len && line.unsafe_get(hashes) == ' ' {
     Some(
-      (hashes, slice_chars(chars, hashes + 1, chars.length()).trim().to_owned()),
+      (
+        hashes,
+        line.unsafe_substring(start=hashes + 1, end=len).trim().to_owned(),
+      ),
     )
   } else {
     None
@@ -405,13 +411,16 @@ fn heading_level(line : String) -> (Int32, String)? {
 
 ///|
 fn is_ordered_item(line : String) -> String? {
-  let chars = line.to_array()
+  let len = line.length()
   let mut i = 0
-  while i < chars.length() && chars[i] >= '0' && chars[i] <= '9' {
+  while i < len && line.unsafe_get(i) >= '0' && line.unsafe_get(i) <= '9' {
     i += 1
   }
-  if i > 0 && i + 1 < chars.length() && chars[i] == '.' && chars[i + 1] == ' ' {
-    Some(slice_chars(chars, i + 2, chars.length()))
+  if i > 0 &&
+    i + 1 < len &&
+    line.unsafe_get(i) == '.' &&
+    line.unsafe_get(i + 1) == ' ' {
+    Some(line.unsafe_substring(start=i + 2, end=len))
   } else {
     None
   }
@@ -422,13 +431,12 @@ fn is_horizontal_rule(trimmed : String) -> Bool {
   if trimmed.length() < 3 {
     return false
   }
-  let chars = trimmed.to_array()
-  let first = chars[0]
+  let first = trimmed.unsafe_get(0)
   if first != '-' && first != '*' && first != '_' {
     return false
   }
-  for c in chars {
-    if c != first {
+  for i in 1..<trimmed.length() {
+    if trimmed.unsafe_get(i) != first {
       return false
     }
   }

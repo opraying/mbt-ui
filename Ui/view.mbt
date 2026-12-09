@@ -274,7 +274,7 @@ pub fn[A, B, R] ViewNode::map(
 }
 
 ///|
-fn collect_vnode_text(node : VNode[Unit], buf : StringBuilder) -> Unit {
+fn[Msg] collect_vnode_text(node : VNode[Msg], buf : StringBuilder) -> Unit {
   match node {
     Empty => ()
     Text(s) => buf.write_string(s)
@@ -300,7 +300,7 @@ fn collect_vnode_text(node : VNode[Unit], buf : StringBuilder) -> Unit {
 /// Extract concatenated static/dynamic text content from a `ViewNode[Msg, R]`.
 pub fn[Msg, R] ViewNode::text_of(self : ViewNode[Msg, R]) -> String {
   let buf = StringBuilder()
-  collect_vnode_text(map_vnode(self.raw, fn(_) { () }), buf)
+  collect_vnode_text(self.raw, buf)
   buf.to_string()
 }
 
@@ -377,16 +377,19 @@ pub fn[Msg, R] ViewBuilder::bool_attr(
   if present {
     self.attr(name, "")
   } else {
-    let kept : Array[(String, String)] = []
-    for pair in self.attrs {
+    // Compact in place, preserving the order of the kept attributes.
+    let attrs = self.attrs
+    let mut w = 0
+    for r in 0..<attrs.length() {
+      let pair = attrs[r]
       if pair.0 != name {
-        kept.push(pair)
+        if w != r {
+          attrs[w] = pair
+        }
+        w += 1
       }
     }
-    self.attrs.clear()
-    for pair in kept {
-      self.attrs.push(pair)
-    }
+    attrs.truncate(w)
     self
   }
 }

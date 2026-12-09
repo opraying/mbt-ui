@@ -693,6 +693,61 @@ fn v_resolve(
 }
 
 ///|
+/// Parse `s` as the canonical decimal form of an index in `[0, count)`
+/// (exactly the strings `Int::to_string` produces for such indices).
+fn v_parse_index(s : String, count : Int32) -> Int32? {
+  let n = s.length()
+  if n == 0 || n > 10 || (n > 1 && s.unsafe_get(0) == '0') {
+    return None
+  }
+  let mut v = 0L
+  for i in 0..<n {
+    let c = s.unsafe_get(i).to_int() - '0'.to_int()
+    if c < 0 || c > 9 {
+      return None
+    }
+    v = v * 10L + c.to_int64()
+  }
+  if v < count.to_int64() {
+    Some(v.to_int())
+  } else {
+    None
+  }
+}
+
+///|
+/// Measured sizes keyed by an index's decimal string, as dense per-index
+/// `(present, size)` tables (`None` when no measured key is an in-range
+/// decimal index).
+fn v_index_measured(
+  sizes_map : Map[String, Double],
+  count : Int32,
+) -> (FixedArray[Bool], FixedArray[Double])? {
+  let mut out : (FixedArray[Bool], FixedArray[Double])? = None
+  for k, sz in sizes_map {
+    match v_parse_index(k, count) {
+      Some(i) => {
+        let (has, vals) = match out {
+          Some(t) => t
+          None => {
+            let t = (
+              FixedArray::make(count, false),
+              FixedArray::make(count, 0.0),
+            )
+            out = Some(t)
+            t
+          }
+        }
+        has[i] = true
+        vals[i] = sz
+      }
+      None => ()
+    }
+  }
+  out
+}
+
+///|
 fn v_layout_of(
   model : VirtualizerModel,
   props : VirtualizerProps,
@@ -713,6 +768,16 @@ fn v_layout_of(
   } else {
     props.item_size
   }
+  // Without `keys`, an item's measured size is stored under its decimal index
+  // (`v_count_of` makes `count == keys.length()` otherwise): resolve those
+  // once instead of formatting and hashing `index.to_string()` per item.
+  let by_index = if props.measure &&
+    props.keys is None &&
+    !model.sizes_map.is_empty() {
+    v_index_measured(model.sizes_map, count)
+  } else {
+    None
+  }
   let offsets : Array[Double] = Array(capacity=rows + 1)
   offsets.push(0.0)
   for row in 0..<rows {
@@ -729,7 +794,20 @@ fn v_layout_of(
         None => None
       }
       let item = if props.measure {
-        match model.sizes_map.get(Virtualizer::size_key(props, index)) {
+        let measured : Double? = match props.keys {
+          Some(_) => model.sizes_map.get(Virtualizer::size_key(props, index))
+          None =>
+            match by_index {
+              Some((has, vals)) =>
+                if has[index] {
+                  Some(vals[index])
+                } else {
+                  None
+                }
+              None => None
+            }
+        }
+        match measured {
           Some(measured) => measured
           None =>
             match given {
