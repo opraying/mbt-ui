@@ -451,6 +451,7 @@ fn sync_element_data(
         if es.props.get(pair.0) != Some(pair.1) {
           el_any.set_prop_safe(pair.0, @JsRuntime.any(n))
         }
+      Bytes(_) => ()
     }
   }
   es.props.clear()

@@ -446,6 +446,7 @@ pub(all) enum PropValue {
   Str(String)
   Bool(Bool)
   Num(Double)
+  Bytes(Bytes)
 }
 
 pub struct Provided[S] {
@@ -785,6 +786,7 @@ pub fn[Msg, R] ViewBuilder::on_key_down(Self[Msg, R], (String) -> Msg?, prevent_
 pub fn[Msg, R] ViewBuilder::on_submit(Self[Msg, R], Msg) -> Self[Msg, R]
 pub fn[Msg, R] ViewBuilder::on_with(Self[Msg, R], String, (DomEventPayload) -> Msg?, prevent_default? : Bool) -> Self[Msg, R]
 pub fn[Msg, R] ViewBuilder::prop_bool(Self[Msg, R], String, Bool) -> Self[Msg, R]
+pub fn[Msg, R] ViewBuilder::prop_bytes(Self[Msg, R], String, Bytes) -> Self[Msg, R]
 pub fn[Msg, R] ViewBuilder::prop_num(Self[Msg, R], String, Double) -> Self[Msg, R]
 pub fn[Msg, R] ViewBuilder::prop_str(Self[Msg, R], String, String) -> Self[Msg, R]
 pub fn[Msg, R] ViewBuilder::props_str(Self[Msg, R], ArrayView[(String, String)]) -> Self[Msg, R]

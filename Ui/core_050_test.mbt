@@ -405,3 +405,17 @@ test "#11390 UiComp::with_providers chains app-wide shared providers and preserv
   assert_eq(extract_text(tree2.render()), "alice@nord")
   tree2.dispose()
 }
+
+///|
+test "ViewBuilder::prop_bytes stores and overwrites PropValue::Bytes" {
+  let b : @Ui.ViewBuilder[Unit, Unit] = @Ui.ViewBuilder::make(
+      "ui:custom:canvas",
+    )
+    .prop_bytes("batch", b"HDB1")
+    .prop_bytes("batch", b"HDB1\x01")
+  match b.to_node().to_vnode() {
+    Element(props~, ..) =>
+      assert_eq(props, [("batch", @Ui.PropValue::Bytes(b"HDB1\x01"))])
+    _ => fail("expected Element VNode")
+  }
+}

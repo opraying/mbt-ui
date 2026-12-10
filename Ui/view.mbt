@@ -106,6 +106,7 @@ pub(all) enum PropValue {
   Str(String)
   Bool(Bool)
   Num(Double)
+  Bytes(Bytes)
 }
 
 ///|
@@ -442,6 +443,23 @@ pub fn[Msg, R] ViewBuilder::prop_num(
     }
   }
   self.props.push((name, Num(value)))
+  self
+}
+
+///|
+/// Set a binary bytes property on the rendered element (e.g. `"batch"`, `"rgba"`).
+pub fn[Msg, R] ViewBuilder::prop_bytes(
+  self : ViewBuilder[Msg, R],
+  name : String,
+  value : Bytes,
+) -> ViewBuilder[Msg, R] {
+  for i, pair in self.props {
+    if pair.0 == name {
+      self.props[i] = (name, Bytes(value))
+      return self
+    }
+  }
+  self.props.push((name, Bytes(value)))
   self
 }
 
