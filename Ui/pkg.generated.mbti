@@ -143,7 +143,7 @@ pub struct ChildMount[Msg] {
   comp_name : String
   key : String
   props_dyn : Dyn
-  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext) -> ChildInstance
+  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String) -> ChildInstance
   on_emit : (Dyn) -> Msg?
 }
 
@@ -821,6 +821,7 @@ pub struct ViewNode[Msg, R] {
   // private fields
 }
 pub fn[Msg, R] ViewNode::empty() -> Self[Msg, R]
+pub fn[Msg, R] ViewNode::forget_env(Self[Msg, R]) -> Self[Msg, NoEnv]
 pub fn[Msg, R] ViewNode::fragment(ArrayView[Self[Msg, R]]) -> Self[Msg, R]
 pub fn[Msg, R] ViewNode::from_vnode(VNode[Msg]) -> Self[Msg, R]
 pub fn[A, B, R] ViewNode::map(Self[A, R], (A) -> B) -> Self[B, R]

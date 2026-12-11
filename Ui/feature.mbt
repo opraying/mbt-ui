@@ -64,6 +64,7 @@ pub fn[Props, Model, Msg, R] Feature::to_layer(
       path,
     )
     {
+      update_emit_fn: fn(next_emit_up) { (inner.update_emit_fn)(next_emit_up) },
       update_props: fn(next_feat_props_dyn) {
         match feat_props_slot.unpack(next_feat_props_dyn) {
           Some(next_p) => (inner.update_props)(comp_props_slot.pack(next_p))
@@ -113,6 +114,16 @@ pub fn[Props, Model, Msg, Ev, R] Feature::to_emit_layer(
       path,
     )
     {
+      // Re-bridge the inner emit handler onto the latest outer emit-up so
+      // reconciliation updates reach this feature's implementation.
+      update_emit_fn: fn(next_emit_up) {
+        (inner.update_emit_fn)(fn(comp_ev_dyn) {
+          match comp_ev_slot.unpack(comp_ev_dyn) {
+            Some(ev) => next_emit_up(feat_ev_slot.pack(ev))
+            None => ()
+          }
+        })
+      },
       update_props: fn(next_feat_props_dyn) {
         match feat_props_slot.unpack(next_feat_props_dyn) {
           Some(next_p) => (inner.update_props)(comp_props_slot.pack(next_p))
@@ -137,6 +148,7 @@ fn make_fallback_instance(
   render_fallback : () -> RenderedNode,
 ) -> ChildInstance {
   {
+    update_emit_fn: fn(_) { () },
     update_props: fn(_) { () },
     render_fn: render_fallback,
     park_fn: () => (),
@@ -161,12 +173,13 @@ pub fn[Props, Msg, FProps, R] ViewCtx::feature(
 ) -> ViewNode[Msg, R] {
   let feat_id = feat.id
   let feat_name = "feature/" + feat.name
-  let path = self.instance_path + "/" + feat_name + "[" + key + "]"
   let mount_fn = fn(
     p_dyn : Dyn,
     emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
+    effective_key : String,
   ) -> ChildInstance {
+    let path = self.instance_path + "/" + feat_name + "[" + effective_key + "]"
     match rt.feature_handlers.get(feat_id) {
       Some(mounter) => (mounter.mount)(p_dyn, emit_up, rt, path)
       None =>
@@ -204,12 +217,13 @@ pub fn[Props, Msg, FProps, FEv, R] ViewCtx::feature_on(
   let feat_id = feat.id
   let feat_name = "feature/" + feat.name
   let ev_slot = feat.ev_slot
-  let path = self.instance_path + "/" + feat_name + "[" + key + "]"
   let mount_fn = fn(
     p_dyn : Dyn,
     emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
+    effective_key : String,
   ) -> ChildInstance {
+    let path = self.instance_path + "/" + feat_name + "[" + effective_key + "]"
     match rt.feature_handlers.get(feat_id) {
       Some(mounter) => (mounter.mount)(p_dyn, emit_up, rt, path)
       None =>

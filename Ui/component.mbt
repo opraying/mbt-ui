@@ -826,13 +826,14 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
     p_dyn : Dyn,
     _emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
+    effective_key : String,
   ) -> ChildInstance {
     mount_comp_instance(
       comp,
       p_dyn,
       None,
       rt,
-      self.instance_path + "/" + comp.name + "[" + key + "]",
+      self.instance_path + "/" + comp.name + "[" + effective_key + "]",
     )
   }
   {
@@ -861,13 +862,14 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
     p_dyn : Dyn,
     emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
+    effective_key : String,
   ) -> ChildInstance {
     mount_emit_instance(
       comp,
       p_dyn,
       emit_up,
       rt,
-      self.instance_path + "/" + comp.name + "[" + key + "]",
+      self.instance_path + "/" + comp.name + "[" + effective_key + "]",
     )
   }
   {
@@ -923,6 +925,10 @@ pub(all) struct PhaseTiming {
 /// Type-erased handle to a mounted child component instance.
 pub struct ChildInstance {
   priv update_props : (Dyn) -> Unit
+  // Replace the emit-up handler captured at mount; reconciliation calls this
+  // on every re-render so events reach the latest `on_emit` closure, not the
+  // mount-time one. No-op for non-emitting instances.
+  priv update_emit_fn : ((Dyn) -> Unit) -> Unit
   priv render_fn : () -> RenderedNode
   priv park_fn : () -> Unit
   priv unpark_fn : () -> Unit
@@ -2051,6 +2057,73 @@ priv struct BoundLiveEntry {
 }
 
 ///|
+/// Build the emit-up wrapper handed to a `child_on`/`child` instance: maps the
+/// child's erased event through the *current* `on_emit` and dispatches into
+/// the parent. Shared by first mount and by reconciliation updates of an
+/// existing instance (see `ChildInstance::update_emit_fn`).
+fn[Msg] make_child_emit_up(
+  on_emit : (Dyn) -> Msg?,
+  dispatch : (Msg) -> Unit,
+) -> (Dyn) -> Unit {
+  fn(ev_dyn) {
+    match on_emit(ev_dyn) {
+      Some(parent_msg) => dispatch(parent_msg)
+      None => ()
+    }
+  }
+}
+
+///|
+/// Bound-child variant of `make_child_emit_up`: emissions raised while a
+/// child is still mounting (synchronously inside `init`) are buffered into
+/// `deferred_msgs` instead of dispatching re-entrantly, then flushed by
+/// `sync_bound_children` once the instance is stored in `bound_map`.
+fn[Msg] make_bound_emit_up(
+  on_emit : (Dyn) -> Msg?,
+  mounting : Ref[Bool],
+  deferred_msgs : Array[Msg],
+  dispatch : (Msg) -> Unit,
+) -> (Dyn) -> Unit {
+  fn(ev_dyn) {
+    match on_emit(ev_dyn) {
+      Some(parent_msg) =>
+        if mounting.val {
+          deferred_msgs.push(parent_msg)
+        } else {
+          dispatch(parent_msg)
+        }
+      None => ()
+    }
+  }
+}
+
+///|
+/// Effective key for one `Child` within a single parent render pass.
+/// Convention (positional identity): the first occurrence of
+/// (`comp_name`, `key`) keeps `key` unchanged; the nth repeat (n >= 2) gets
+/// `#n` appended to the key (`""` -> `"#2"`, `"k"` -> `"k#2"`), skipping any
+/// suffix already taken by an explicit key earlier in the same pass. The
+/// effective key is used both as the reconciliation map key and (via
+/// `ChildMount::mount_fn`) inside the child's `instance_path`, so duplicate
+/// siblings get distinct instances, paths, and `h.id()`s. No assert/abort:
+/// duplicates are valid (e.g. repeated unkeyed children) and simply receive
+/// positional identities. Note the trade-off: inserting/reordering siblings
+/// shifts later duplicates' positional identities (and their state).
+fn effective_child_key(
+  comp_name : String,
+  key : String,
+  seen_keys : Map[String, Bool],
+) -> String {
+  let mut eff_key = key
+  let mut n = 1
+  while seen_keys.contains(comp_name + "[" + eff_key + "]") {
+    n += 1
+    eff_key = key + "#" + n.to_string()
+  }
+  eff_key
+}
+
+///|
 fn bound_lookup_key(slot_name : String, item_key : String?) -> String {
   match item_key {
     None => "s:" + slot_name
@@ -2082,20 +2155,33 @@ fn[Props, Model, Msg, R] sync_bound_children(
   // preventing re-entrant double-mounts when a bound child emits during init (#11276).
   let mounting = Ref(true)
   let deferred_msgs : Array[Msg] = []
+  // Duplicate-key auto-suffixing (see `effective_child_key`) is intentionally
+  // NOT applied on this path: `BoundPlace` lookup is by (slot_name, item_key)
+  // with no positional occurrence at the `place(...)` site, so a suffixed
+  // instance would be unreachable. Repeated specs for one slot/key reconcile
+  // onto the single live instance (latest props/`on_emit` win), and
+  // `bind_child_many` keys are expected to be unique per slot.
   for decl in decls {
     let specs = (decl.eval)(model, props)
     for spec in specs {
       let lkey = bound_lookup_key(spec.slot_name, spec.item_key)
       desired[lkey] = true
       match bound_map.get(lkey) {
-        Some(existing) if existing.instance_key == spec.instance_key =>
+        Some(existing) if existing.instance_key == spec.instance_key => {
+          // Refresh the emit handler (same wrapper construction as creation,
+          // preserving deferred-while-mounting) before updating props, so a
+          // synchronous emission during the props sync reaches the latest
+          // `on_emit`, not the mount-time closure.
+          (existing.inst.update_emit_fn)(
+            make_bound_emit_up(spec.on_emit, mounting, deferred_msgs, dispatch),
+          )
           (existing.inst.update_props)(spec.props_dyn)
+        }
         old_opt => {
           match old_opt {
             Some(old) => (old.inst.dispose_fn)()
             None => ()
           }
-          let on_emit = spec.on_emit
           let child_path = match spec.item_key {
             Some(k) => parent_path + "/~" + spec.slot_name + "[" + k + "]"
             None =>
@@ -2112,17 +2198,7 @@ fn[Props, Model, Msg, R] sync_bound_children(
           }
           let inst = (spec.mount_fn)(
             spec.props_dyn,
-            fn(ev_dyn) {
-              match on_emit(ev_dyn) {
-                Some(parent_msg) =>
-                  if mounting.val {
-                    deferred_msgs.push(parent_msg)
-                  } else {
-                    dispatch(parent_msg)
-                  }
-                None => ()
-              }
-            },
+            make_bound_emit_up(spec.on_emit, mounting, deferred_msgs, dispatch),
             rt,
             child_path,
           )
@@ -2257,7 +2333,11 @@ fn[Msg] render_vnode_with_children(
       )
     }
     Child(cm) => {
-      let ckey = cm.comp_name + "[" + cm.key + "]"
+      // Positional de-duplication: repeated (comp_name, key) within this
+      // parent pass get `#n`-suffixed effective keys (see
+      // `effective_child_key`), propagated into `instance_path` via mount_fn.
+      let eff_key = effective_child_key(cm.comp_name, cm.key, seen_keys)
+      let ckey = cm.comp_name + "[" + eff_key + "]"
       seen_keys[ckey] = true
       let prev_shared = rt.current_shared
       let prev_cache = rt.current_cache
@@ -2265,20 +2345,20 @@ fn[Msg] render_vnode_with_children(
       rt.current_cache = cache
       let inst = match children_map.get(ckey) {
         Some(existing) => {
+          // Refresh the emit handler to the latest `on_emit` closure (same
+          // wrapper construction as creation) before updating props, so a
+          // synchronous emission during the props sync reaches the newest
+          // closure, not the mount-time one.
+          (existing.update_emit_fn)(make_child_emit_up(cm.on_emit, dispatch))
           (existing.update_props)(cm.props_dyn)
           existing
         }
         None => {
-          let on_emit = cm.on_emit
           let created = (cm.mount_fn)(
             cm.props_dyn,
-            fn(ev_dyn) {
-              match on_emit(ev_dyn) {
-                Some(parent_msg) => dispatch(parent_msg)
-                None => ()
-              }
-            },
+            make_child_emit_up(cm.on_emit, dispatch),
             rt,
+            eff_key,
           )
           children_map[ckey] = created
           created
@@ -2618,6 +2698,8 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     my_shared,
   )
   let inst : ChildInstance = {
+    // Non-emitting component: emit-handler updates are a no-op.
+    update_emit_fn: fn(_) { () },
     update_props: fn(next_p_dyn) {
       match comp.props_slot.unpack(next_p_dyn) {
         Some(p) => {
@@ -2787,6 +2869,10 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     Some(p) => p
     None => abort("mount_emit_instance props type mismatch")
   }
+  // Emit handler indirection: reconciliation replaces this cell on every
+  // re-render (`update_emit_fn` below), so events emitted after mount reach
+  // the parent's latest `on_emit` closure instead of the mount-time one.
+  let emit_ref : Ref[(Dyn) -> Unit] = Ref(emit_up)
   let props_ref : Ref[Props] = Ref(init_props)
   let queries_map : Map[String, Dyn] = Map([])
   let children_map : Map[String, ChildInstance] = Map([])
@@ -2917,7 +3003,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     sync_queries()
     sync_subs()
     for ev in step.events {
-      emit_up(comp.ev_slot.pack(ev))
+      (emit_ref.val)(comp.ev_slot.pack(ev))
     }
     rt.mark_dirty()
     run_issued_cmds(
@@ -2933,7 +3019,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   sync_queries()
   sync_subs()
   for ev in init_events {
-    emit_up(comp.ev_slot.pack(ev))
+    (emit_ref.val)(comp.ev_slot.pack(ev))
   }
   run_issued_cmds(
     rt,
@@ -2944,6 +3030,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     my_shared,
   )
   {
+    update_emit_fn: fn(next_emit_up) { emit_ref.val = next_emit_up },
     update_props: fn(next_p_dyn) {
       match comp.props_slot.unpack(next_p_dyn) {
         Some(p) => {

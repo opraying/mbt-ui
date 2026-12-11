@@ -119,11 +119,19 @@ pub struct EventBinding[Msg] {
 
 ///|
 /// Type-erased child component mount descriptor stored inside a parent `VNode`.
+///
+/// `mount_fn`'s final `String` argument is the *effective* key assigned by
+/// reconciliation: the declared `key`, plus a `#n` suffix when the same
+/// (`comp_name`, `key`) pair repeats within one parent render pass (first
+/// occurrence unsuffixed, second `#2`, third `#3`, skipping suffixes already
+/// taken by an explicit key). Mount closures must build the child's
+/// `instance_path` from this effective key so duplicate siblings get
+/// distinct paths (and thus distinct `ViewCtx::id()`s).
 pub struct ChildMount[Msg] {
   comp_name : String
   key : String
   props_dyn : Dyn
-  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext) -> ChildInstance
+  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String) -> ChildInstance
   on_emit : (Dyn) -> Msg?
 }
 
@@ -197,6 +205,22 @@ pub fn[Msg, R] ViewNode::fragment(
 pub fn[Msg, R] ViewNode::relax(self : ViewNode[Msg, NoEnv]) -> ViewNode[Msg, R] {
   let _ = self.phantom
   { raw: self.raw, phantom: None, }
+}
+
+///|
+/// Erase the phantom capability requirement `R`, yielding `ViewNode[Msg, NoEnv]`.
+///
+/// **Unsafe by intent.** `R` is a phantom parameter carrying nothing at
+/// runtime, so erasure is runtime-free — but the resulting type no longer
+/// records that the tree originated under capability `R`. Intended only for
+/// erasure layers (e.g. packing a subtree into a type-erased slot or prop,
+/// where the erased capability is re-established by the surrounding mount);
+/// callers must guarantee the dropped capability is not needed by the
+/// erased tree at its destination.
+pub fn[Msg, R] ViewNode::forget_env(
+  self : ViewNode[Msg, R],
+) -> ViewNode[Msg, NoEnv] {
+  ViewNode::from_vnode(self.to_vnode())
 }
 
 ///|
