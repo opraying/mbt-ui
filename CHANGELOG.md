@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking** (for the 0.6.0 formal release; 0.5.5 was a local-registry integration build only and is not republished for this entry):
+  - `ChildMount::mount_fn` (and the feature mount callback behind `FeatureMounter`) gained a final `effective_key : String` parameter. Mount closures must build the child's `instance_path` from this effective key — not from the declared `key` — so duplicate siblings that reconciliation auto-suffixes (`#2`, `#3`, …) receive distinct instance paths and `ViewCtx::id()`s.
+
 ## 0.5.0 — 2026-12-03
 
 - **Breaking**:

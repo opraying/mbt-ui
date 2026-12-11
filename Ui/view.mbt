@@ -217,6 +217,19 @@ pub fn[Msg, R] ViewNode::relax(self : ViewNode[Msg, NoEnv]) -> ViewNode[Msg, R] 
 /// where the erased capability is re-established by the surrounding mount);
 /// callers must guarantee the dropped capability is not needed by the
 /// erased tree at its destination.
+///
+/// Invariant: capability `R` is NOT stored in the tree — it is resolved by
+/// ancestor providers at runtime (the `RuntimeContext` layers/feature
+/// handlers/shared environment current when the erased subtree is mounted
+/// or rendered). The erased raw `VNode` is identical to the original, so
+/// an erased subtree is safe ONLY while it remains under the same ancestor
+/// chain that provided `R` (e.g. erased and re-placed within the same
+/// parent view under the same mount). It is unsafe to move the erased
+/// subtree out of that chain, in particular: moving it to a portal (a
+/// different mount context/ancestor chain), re-mounting it under a
+/// different root/window (different `RuntimeContext` and providers), or
+/// caching it across runtimes and reusing it there (stale handlers/layers
+/// from the originating runtime, or missing providers in the new one).
 pub fn[Msg, R] ViewNode::forget_env(
   self : ViewNode[Msg, R],
 ) -> ViewNode[Msg, NoEnv] {

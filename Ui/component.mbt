@@ -850,6 +850,12 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
 
 ///|
 /// Render an event-emitting child `UiEmitComp` inside the parent view, mapping `Ev -> Msg?`.
+///
+/// The `key?` parameter identifies the child instance among siblings:
+/// repeated (`comp`, `key`) pairs receive `#n`-suffixed effective keys (see
+/// `effective_child_key`), so `#` is reserved — do not use `#` in explicit
+/// keys, or a key such as `"k#2"` may be silently renamed `"k#2#2"` when an
+/// auto-suffixed duplicate already occupies `"k#2"` in the same pass.
 pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
   self : ViewCtx[Props],
   comp : UiEmitComp[CProps, CModel, CMsg, CEv, CR],
@@ -2102,7 +2108,13 @@ fn[Msg] make_bound_emit_up(
 /// Convention (positional identity): the first occurrence of
 /// (`comp_name`, `key`) keeps `key` unchanged; the nth repeat (n >= 2) gets
 /// `#n` appended to the key (`""` -> `"#2"`, `"k"` -> `"k#2"`), skipping any
-/// suffix already taken by an explicit key earlier in the same pass. The
+/// suffix already taken by an explicit key earlier in the same pass.
+///
+/// `#` is reserved in explicit keys: the `#n` suffix space belongs to this
+/// auto-suffixing, so an explicit key literally containing `#` may be
+/// silently renamed — e.g. after a duplicate `"k"` has taken `"k#2"`, a
+/// later explicit `"k#2"` in the same pass is renamed `"k#2#2"`. Do not use
+/// `#` in declared child keys. The
 /// effective key is used both as the reconciliation map key and (via
 /// `ChildMount::mount_fn`) inside the child's `instance_path`, so duplicate
 /// siblings get distinct instances, paths, and `h.id()`s. No assert/abort:
