@@ -346,6 +346,7 @@ pub struct UiComp[Props, Model, Msg, R] {
   priv props_slot : SlotKey[Props]
   priv model_slot : SlotKey[Model]
   priv msg_slot : SlotKey[Msg]
+  priv remount_on_props_mismatch : Bool
   priv phantom : R?
 }
 
@@ -362,6 +363,14 @@ pub fn[Props, Model, Msg, R] UiComp::make(
   children? : ArrayView[CompChild[Props, Model, Msg, R]],
   props_eq? : (Props, Props) -> Bool,
   model_codec? : Codec[Model],
+  // Opt-in (default `false`): when a different component definition
+  // reconciles under the same comp_name+key and this instance's props
+  // cannot be unpacked, dispose this instance and remount fresh.
+  // With the default, the existing instance is retained with its old
+  // props — required by the create-component-per-render pattern
+  // (`reactive_dyn`/`reactive_scoped`), where every fresh comp carries a
+  // new `props_slot` and opt-in would remount on every parent render.
+  remount_on_props_mismatch~ : Bool = false,
 ) -> UiComp[Props, Model, Msg, R] {
   let qs : Array[CompQuery[Props, Model]] = []
   match queries {
@@ -403,6 +412,7 @@ pub fn[Props, Model, Msg, R] UiComp::make(
     props_slot: SlotKey::new(),
     model_slot: SlotKey::new(),
     msg_slot: SlotKey::new(),
+    remount_on_props_mismatch,
     phantom: None,
   }
 }
@@ -520,6 +530,7 @@ pub fn[Props, Model, Msg, R] UiComp::provide(
     props_slot: self.props_slot,
     model_slot: self.model_slot,
     msg_slot: self.msg_slot,
+    remount_on_props_mismatch: self.remount_on_props_mismatch,
     phantom: None,
   }
 }
@@ -649,6 +660,7 @@ pub struct UiEmitComp[Props, Model, Msg, Ev, R] {
   priv layers : Array[LayerEntry]
   priv props_slot : SlotKey[Props]
   priv ev_slot : SlotKey[Ev]
+  priv remount_on_props_mismatch : Bool
   priv phantom : R?
 }
 
@@ -670,6 +682,14 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(
   children? : ArrayView[CompChild[Props, Model, Msg, R]],
   props_eq? : (Props, Props) -> Bool,
   model_codec? : Codec[Model],
+  // Opt-in (default `false`): when a different component definition
+  // reconciles under the same comp_name+key and this instance's props
+  // cannot be unpacked, dispose this instance and remount fresh.
+  // With the default, the existing instance is retained with its old
+  // props — required by the create-component-per-render pattern
+  // (`reactive_dyn`/`reactive_scoped`), where every fresh comp carries a
+  // new `props_slot` and opt-in would remount on every parent render.
+  remount_on_props_mismatch~ : Bool = false,
 ) -> UiEmitComp[Props, Model, Msg, Ev, R] {
   let qs : Array[CompQuery[Props, Model]] = []
   match queries {
@@ -709,6 +729,7 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(
     layers: [],
     props_slot: SlotKey::new(),
     ev_slot: SlotKey::new(),
+    remount_on_props_mismatch,
     phantom: None,
   }
 }
@@ -810,6 +831,7 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::provide(
     layers: merged,
     props_slot: self.props_slot,
     ev_slot: self.ev_slot,
+    remount_on_props_mismatch: self.remount_on_props_mismatch,
     phantom: None,
   }
 }
@@ -936,9 +958,14 @@ pub(all) struct PhaseTiming {
 pub struct ChildInstance {
   // Returns `false` when `props_dyn` cannot be unpacked into this
   // instance's props type (a different component definition reconciled
-  // under the same name+key): the caller must dispose this instance and
-  // remount fresh with the new props instead of keeping stale props.
+  // under the same name+key). Reconciliation disposes this instance and
+  // remounts fresh with the new props ONLY when
+  // `remount_on_props_mismatch` (carried from the component definition
+  // at mount) is set; otherwise the instance is retained with its old
+  // props unchanged, so components created fresh per render (each with
+  // a new `props_slot`) stay stable.
   priv update_props : (Dyn) -> Bool
+  priv remount_on_props_mismatch : Bool
   // Replace the emit-up handler captured at mount; reconciliation calls this
   // on every re-render so events reach the latest `on_emit` closure, not the
   // mount-time one. No-op for non-emitting instances.
@@ -2211,10 +2238,13 @@ fn[Props, Model, Msg, R] sync_bound_children(
             dispatch,
           )
           (existing.inst.update_emit_fn)(emit_up)
-          if !(existing.inst.update_props)(spec.props_dyn) {
-            // Unpack failure: a different component definition reconciled
-            // under the same slot/key. Dispose the stale instance and
-            // remount fresh (init emissions stay deferred via `emit_up`).
+          if !(existing.inst.update_props)(spec.props_dyn) &&
+            existing.inst.remount_on_props_mismatch {
+            // Unpack failure on a comp that opted in: a different
+            // component definition reconciled under the same slot/key.
+            // Dispose the stale instance and remount fresh (init
+            // emissions stay deferred via `emit_up`). Without opt-in the
+            // instance is retained with its old props unchanged.
             (existing.inst.dispose_fn)()
             let inst = (spec.mount_fn)(
               spec.props_dyn,
@@ -2399,12 +2429,18 @@ fn[Msg] render_vnode_with_children(
           // closure, not the mount-time one.
           let emit_up = make_child_emit_up(cm.on_emit, dispatch)
           (existing.update_emit_fn)(emit_up)
-          if (existing.update_props)(cm.props_dyn) {
+          if (existing.update_props)(cm.props_dyn) ||
+            !existing.remount_on_props_mismatch {
+            // Props applied, or unpack failed on a comp that did not
+            // opt in: retain the existing instance (old props unchanged
+            // on mismatch — the create-per-render pattern depends on
+            // this stability).
             existing
           } else {
-            // Unpack failure: a different component definition reconciled
-            // under the same comp_name+key. Dispose the stale instance
-            // and remount fresh with the new props.
+            // Unpack failure on a comp that opted in: a different
+            // component definition reconciled under the same
+            // comp_name+key. Dispose the stale instance and remount
+            // fresh with the new props.
             (existing.dispose_fn)()
             let created = (cm.mount_fn)(
               cm.props_dyn,
@@ -2763,6 +2799,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     my_shared,
   )
   let inst : ChildInstance = {
+    remount_on_props_mismatch: comp.remount_on_props_mismatch,
     // Non-emitting component: emit-handler updates are a no-op.
     update_emit_fn: fn(_) { () },
     update_props: fn(next_p_dyn) {
@@ -2784,8 +2821,10 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
           }
           true
         }
-        // Different props definition under the same name+key: signal the
-        // reconciler to dispose this instance and remount fresh.
+        // Different props definition under the same name+key: signal
+        // unpack failure via `false`. The reconciler remounts only if
+        // this comp opted in (`remount_on_props_mismatch`); otherwise it
+        // retains this instance with its old props unchanged.
         None => false
       }
     },
@@ -3099,6 +3138,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     my_shared,
   )
   {
+    remount_on_props_mismatch: comp.remount_on_props_mismatch,
     update_emit_fn: fn(next_emit_up) { emit_ref.val = next_emit_up },
     update_props: fn(next_p_dyn) {
       match comp.props_slot.unpack(next_p_dyn) {
@@ -3116,8 +3156,10 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
           }
           true
         }
-        // Different props definition under the same name+key: signal the
-        // reconciler to dispose this instance and remount fresh.
+        // Different props definition under the same name+key: signal
+        // unpack failure via `false`. The reconciler remounts only if
+        // this comp opted in (`remount_on_props_mismatch`); otherwise it
+        // retains this instance with its old props unchanged.
         None => false
       }
     },

@@ -74,6 +74,9 @@ pub fn[Props, Model, Msg, R] Feature::to_layer(
       path,
     )
     {
+      // Propagate the inner instance's opt-in: reconciliation remounts
+      // this wrapper only when the implementation comp opted in.
+      remount_on_props_mismatch: inner.remount_on_props_mismatch,
       update_emit_fn: fn(next_emit_up) { (inner.update_emit_fn)(next_emit_up) },
       update_props: fn(next_feat_props_dyn) {
         match feat_props_slot.unpack(next_feat_props_dyn) {
@@ -131,6 +134,9 @@ pub fn[Props, Model, Msg, Ev, R] Feature::to_emit_layer(
       path,
     )
     {
+      // Propagate the inner instance's opt-in: reconciliation remounts
+      // this wrapper only when the implementation comp opted in.
+      remount_on_props_mismatch: inner.remount_on_props_mismatch,
       // Re-bridge the inner emit handler onto the latest outer emit-up so
       // reconciliation updates reach this feature's implementation.
       update_emit_fn: fn(next_emit_up) {
@@ -165,6 +171,8 @@ fn make_fallback_instance(
   render_fallback : () -> RenderedNode,
 ) -> ChildInstance {
   {
+    // Fallback instances never remount on props mismatch.
+    remount_on_props_mismatch: false,
     update_emit_fn: fn(_) { () },
     // No props type to mismatch: always "applied" so reconciliation
     // never remount-loops on the fallback.
@@ -183,6 +191,9 @@ fn make_fallback_instance(
 ///|
 /// Render a swappable non-emitting `Feature[FProps, Unit]` inside a parent view.
 /// When no implementation is provided in the `RuntimeContext`, renders `fallback` (or `ViewNode::empty()`).
+/// A fallback instance mounted this way is never remounted on props mismatch:
+/// a provider that appears later does not swap the fallback instance out
+/// (pre-existing behavior — the mount is fixed at first reconciliation).
 pub fn[Props, Msg, FProps, R] ViewCtx::feature(
   self : ViewCtx[Props],
   feat : Feature[FProps, Unit],
@@ -227,6 +238,9 @@ pub fn[Props, Msg, FProps, R] ViewCtx::feature(
 ///|
 /// Render a swappable event-emitting `Feature[FProps, FEv]` inside a parent view, mapping `FEv -> Msg?`.
 /// When no implementation is provided in the `RuntimeContext`, renders `fallback` (or `ViewNode::empty()`).
+/// A fallback instance mounted this way is never remounted on props mismatch:
+/// a provider that appears later does not swap the fallback instance out
+/// (pre-existing behavior — the mount is fixed at first reconciliation).
 pub fn[Props, Msg, FProps, FEv, R] ViewCtx::feature_on(
   self : ViewCtx[Props],
   feat : Feature[FProps, FEv],

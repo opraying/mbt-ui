@@ -307,7 +307,7 @@ test "content-slot children get instance_paths under the reconciling host, not t
 }
 
 ///|
-test "same comp_name+key with a different props type remounts fresh instead of keeping stale props" {
+test "same comp_name+key with a different props type remounts fresh when the existing comp opted in (remount_on_props_mismatch)" {
   let comp_a : @Ui.UiComp[String, Int32, String, @Ui.NoEnv] = @Ui.UiComp::make(
     "SwapComp",
     init=fn(ctx) { ctx.set(0) },
@@ -318,6 +318,7 @@ test "same comp_name+key with a different props type remounts fresh instead of k
       .on_click("inc")
       .text_child("A:" + h.props() + "=" + count.to_string())
     },
+    remount_on_props_mismatch=true,
   )
   let comp_b : @Ui.UiComp[Int32, Int32, String, @Ui.NoEnv] = @Ui.UiComp::make(
     "SwapComp",
@@ -329,6 +330,7 @@ test "same comp_name+key with a different props type remounts fresh instead of k
       .on_click("inc")
       .text_child("B:" + h.props().to_string() + "=" + count.to_string())
     },
+    remount_on_props_mismatch=true,
   )
   let parent : @Ui.UiComp[Unit, Bool, String, @Ui.NoEnv] = @Ui.UiComp::make(
     "SwapParent",
@@ -358,5 +360,99 @@ test "same comp_name+key with a different props type remounts fresh instead of k
   assert_false(after.contains("A:hello"))
   assert_true(fire_first_button(tree.render()))
   assert_true(extract_text(tree.render()).contains("B:42=1"))
+  tree.dispose()
+}
+
+///|
+/// `reactive_dyn`/`reactive_scoped`-style helper: mints a brand-new
+/// `UiEmitComp` (hence a brand-new `props_slot`) on every call, exactly
+/// like `UiKitReactive`'s helpers do per parent render. `builds` counts
+/// how many times a mounted instance's `init` has run.
+fn fresh_dyn_comp(
+  builds : Ref[Int32],
+  opt_in : Bool,
+) -> @Ui.UiEmitComp[Unit, Int32, String, String, @Ui.NoEnv] {
+  @Ui.UiEmitComp::make(
+    "FreshDyn",
+    init=fn(ctx) {
+      builds.val += 1
+      ctx.set(0)
+    },
+    update=fn(ctx, _msg) { ctx.set(ctx.model() + 1) },
+    view=fn(h, count) {
+      h.el("button").on_click("inc").text_child("freshdyn=" + count.to_string())
+    },
+    remount_on_props_mismatch=opt_in,
+  )
+}
+
+///|
+fn fresh_dyn_parent(
+  builds : Ref[Int32],
+  opt_in : Bool,
+) -> @Ui.UiComp[Unit, Int32, String, @Ui.NoEnv] {
+  @Ui.UiComp::make(
+    "FreshDynParent",
+    init=fn(ctx) { ctx.set(0) },
+    update=fn(ctx, msg) {
+      if msg == "tick" {
+        ctx.set(ctx.model() + 1)
+      } else {
+        ctx.set(ctx.model())
+      }
+    },
+    view=fn(h, _tick) {
+      // A fresh comp (new props_slot) on every parent render.
+      let comp = fresh_dyn_comp(builds, opt_in)
+      h.child_on(comp, (), on_emit=fn(_ev) { None })
+    },
+  )
+}
+
+///|
+test "create-component-per-render pattern stays stable by default: init runs once, state preserved across parent re-renders" {
+  let builds : Ref[Int32] = Ref(0)
+  let parent = fresh_dyn_parent(builds, false)
+  let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
+  assert_true(extract_text(tree.render()).contains("freshdyn=0"))
+  assert_eq(builds.val, 1)
+  // Give the child internal state a remount would lose.
+  assert_true(fire_first_button(tree.render()))
+  assert_true(extract_text(tree.render()).contains("freshdyn=1"))
+  // Three parent re-renders, each minting a fresh comp/props_slot. With
+  // the default (no opt-in), unpack failure must keep the existing
+  // instance: init does not re-run and internal state survives.
+  for _ in 0..<3 {
+    tree.send("tick")
+    ignore(extract_text(tree.render()))
+  }
+  assert_eq(builds.val, 1)
+  assert_true(extract_text(tree.render()).contains("freshdyn=1"))
+  tree.dispose()
+}
+
+///|
+test "create-component-per-render pattern with remount_on_props_mismatch=true remounts on every parent re-render" {
+  let builds : Ref[Int32] = Ref(0)
+  let parent = fresh_dyn_parent(builds, true)
+  let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
+  let first = tree.render()
+  assert_true(extract_text(first).contains("freshdyn=0"))
+  assert_eq(builds.val, 1)
+  // Give the child internal state. NOTE: under opt-in every further
+  // `tree.render()` remounts, so reuse this captured render for the
+  // click instead of rendering again.
+  assert_true(fire_first_button(first))
+  // Opted in: the next parent render mints a fresh comp whose props
+  // fail to unpack into the existing instance, so it is disposed and
+  // remounted — init re-runs and the internal count resets to 0
+  // (a retained instance would still show freshdyn=1).
+  tree.send("tick")
+  let second = tree.render()
+  assert_true(extract_text(second).contains("freshdyn=0"))
+  assert_eq(builds.val, 2)
+  tree.send("tick")
+  ignore(extract_text(tree.render()))
+  assert_eq(builds.val, 3)
   tree.dispose()
 }

@@ -114,7 +114,7 @@ test "bound child (bind_child/BoundPlace) reconciliation updates on_emit to the 
 }
 
 ///|
-test "bound child with a different props type under the same slot remounts fresh" {
+test "bound child with a different props type under the same slot remounts fresh when opted in (remount_on_props_mismatch)" {
   let comp_a : UiComp[String, Int32, String, NoEnv] = UiComp::make(
     "WbSwapComp",
     init=fn(ctx) { ctx.set(0) },
@@ -125,6 +125,7 @@ test "bound child with a different props type under the same slot remounts fresh
       .on_click("inc")
       .text_child("A:" + h.props() + "=" + count.to_string())
     },
+    remount_on_props_mismatch=true,
   )
   let comp_b : UiComp[Int32, Int32, String, NoEnv] = UiComp::make(
     "WbSwapComp",
@@ -136,6 +137,7 @@ test "bound child with a different props type under the same slot remounts fresh
       .on_click("inc")
       .text_child("B:" + h.props().to_string() + "=" + count.to_string())
     },
+    remount_on_props_mismatch=true,
   )
   let a_slot : BoundChildSlot[Unit, Bool, String, NoEnv] = comp_a.bind_child(
     "wb-swap-slot",
