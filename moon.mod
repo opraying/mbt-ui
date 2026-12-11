@@ -2,7 +2,7 @@
 
 name = "opraying/ui"
 
-version = "0.5.9"
+version = "0.6.0"
 
 repository = "https://github.com/opraying/mbt-ui"
 

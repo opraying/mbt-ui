@@ -232,18 +232,13 @@ fn task_row(
       .attr("data-testid", "task-\{task.id}")
       .class_name(if done { "task done" } else { "task" })
       .children([
-        @UiKit.checkbox(h, checked=done, on_toggle=fn(c) { Check(c) }, view=fn(
-          parts,
-        ) {
-          parts
-          .root(@UiHtml.button(h))
-          .attr("aria-label", "Mark \{task.title} done")
-          .children([
-            parts
-            .indicator(@UiHtml.span(h))
-            .text_child(if done { "[x]" } else { "[ ]" }),
-          ])
-        }),
+        @UiHtml.button(h)
+        .attr("type", "button")
+        .attr("role", "checkbox")
+        .attr("aria-checked", if done { "true" } else { "false" })
+        .attr("aria-label", "Mark \{task.title} done")
+        .on_click(Check(!done))
+        .children([@UiHtml.span(h).text_child(if done { "[x]" } else { "[ ]" })]),
         @UiHtml.a(h)
         .attr("href", routes.print(Detail(task.id)))
         .attr("data-testid", "open-\{task.id}")
@@ -297,25 +292,22 @@ fn TasksApp::list_view(
       RemoveRequested(id) => Some(AskDelete(id))
     }
   }
-  let tabs = @UiKit.tabs(
-    h,
-    value=Some(filter.key()),
-    tabs=[("all", false), ("active", false), ("done", false)],
-    on_select=fn(key) { Navigate(List(Filter::from_key(key))) },
-    view=fn(parts) {
-      parts
-      .root(@UiHtml.div(h))
-      .children([
-        parts
-        .list(@UiHtml.div(h))
-        .children([
-          parts.tab(@UiHtml.button(h), "all").text_child("All"),
-          parts.tab(@UiHtml.button(h), "active").text_child("Active"),
-          parts.tab(@UiHtml.button(h), "done").text_child("Done"),
-        ]),
-      ])
-    },
-  )
+  let tab_specs = [("all", "All"), ("active", "Active"), ("done", "Done")]
+  let tabs = @UiHtml.div(h).children([
+    @UiHtml.div(h)
+    .attr("role", "tablist")
+    .children(
+      tab_specs.map(fn(spec) {
+        let (k, label) = spec
+        @UiHtml.button(h)
+        .attr("type", "button")
+        .attr("role", "tab")
+        .attr("aria-selected", if filter.key() == k { "true" } else { "false" })
+        .on_click(Navigate(List(Filter::from_key(k))))
+        .text_child(label)
+      }),
+    ),
+  ])
   let body = match result.view() {
     @Ui.Initial | @Ui.Loading(previous=None) =>
       @UiHtml.p(h).attr("aria-busy", "true").text_child("Loading tasks...")
@@ -425,40 +417,33 @@ fn confirm_view(
   h : @Ui.ViewCtx[Route],
   m : Model,
 ) -> @Ui.ViewNode[Msg, @Ui.Provided[TaskApi]] {
-  @UiKit.dialog(
-    h,
-    open=m.confirm is Some(_),
-    modal=true,
-    top_layer=true,
-    on_open_change=fn(open) { ConfirmOpen(open) },
-    view=fn(parts) {
-      match parts.portal(@UiHtml.div(h)) {
-        Some(portal) =>
-          portal.children([
-            parts
-            .popup(@UiHtml.div(h))
-            .class_name("confirm-popup")
-            .attr("data-testid", "confirm")
-            .children([
-              parts.title(@UiHtml.h2(h)).text_child("Delete this task?"),
-              parts
-              .description(@UiHtml.p(h))
-              .text_child("This cannot be undone."),
-              @UiHtml.button(h)
-              .attr("type", "button")
-              .attr("data-testid", "confirm-delete")
-              .on_click(ConfirmDelete)
-              .text_child("Delete"),
-              parts
-              .close(@UiHtml.button(h))
-              .attr("data-testid", "cancel")
-              .text_child("Cancel"),
-            ]),
-          ])
-        None => @Ui.ViewNode::empty()
-      }
-    },
-  )
+  if m.confirm is Some(_) {
+    @UiHtml.div(h).children([
+      @UiHtml.div(h)
+      .attr("role", "dialog")
+      .attr("aria-modal", "true")
+      .attr("popover", "manual")
+      .attr("data-state", "open")
+      .class_name("confirm-popup")
+      .attr("data-testid", "confirm")
+      .children([
+        @UiHtml.h2(h).text_child("Delete this task?"),
+        @UiHtml.p(h).text_child("This cannot be undone."),
+        @UiHtml.button(h)
+        .attr("type", "button")
+        .attr("data-testid", "confirm-delete")
+        .on_click(ConfirmDelete)
+        .text_child("Delete"),
+        @UiHtml.button(h)
+        .attr("type", "button")
+        .attr("data-testid", "cancel")
+        .on_click(ConfirmOpen(false))
+        .text_child("Cancel"),
+      ]),
+    ])
+  } else {
+    @Ui.ViewNode::empty()
+  }
 }
 
 ///|

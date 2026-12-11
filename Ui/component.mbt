@@ -2848,6 +2848,25 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       (bentry.inst.sync_queries_fn)()
     }
   }
+  let sync_self_queries = () => {
+    for pinst in provider_insts {
+      (pinst.sync_queries_fn)()
+    }
+    eval_comp_queries(
+      rt,
+      my_cache,
+      comp.queries,
+      props_ref.val,
+      model_sig.peek(),
+      my_shared,
+      queries_map,
+    )
+    for _, bentry in bound_map {
+      if !bentry.placed {
+        (bentry.inst.sync_queries_fn)()
+      }
+    }
+  }
   let sync_subs = () => {
     for pinst in provider_insts {
       (pinst.sync_subs_fn)()
@@ -2869,9 +2888,13 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     }
   }
   let child_disposed : Ref[Bool] = { val: false, }
+  let synced_after_props : Ref[Bool] = Ref(false)
+  let synced_shared_rev : Ref[Int32] = Ref(-1)
+  let synced_query_rev : Ref[Int32] = Ref(-1)
   dispatch_ref.val = make_queued_dispatcher(child_disposed, fn(msg) {
     rt.record(path, "msg", comp.name)
     dirty.val = true
+    synced_after_props.val = false
     eval_comp_queries(
       rt,
       my_cache,
@@ -2942,8 +2965,11 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
               upd(p, model_sig.peek())
             }
             sync_bound()
-            sync_queries()
+            sync_self_queries()
             sync_subs()
+            synced_after_props.val = true
+            synced_shared_rev.val = rt.shared_rev
+            synced_query_rev.val = my_cache.rev
           }
           true
         }
@@ -2964,8 +2990,15 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
         _ => ()
       }
       let t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
-      sync_bound()
-      sync_queries()
+      if synced_after_props.val &&
+        synced_shared_rev.val == rt.shared_rev &&
+        synced_query_rev.val == my_cache.rev {
+        synced_after_props.val = false
+      } else {
+        synced_after_props.val = false
+        sync_bound()
+        sync_self_queries()
+      }
       let vn = comp.run_view_internal(
         props_ref.val,
         model_sig.peek(),
@@ -3192,6 +3225,22 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       (bentry.inst.sync_queries_fn)()
     }
   }
+  let sync_self_queries = () => {
+    eval_comp_queries(
+      rt,
+      my_cache,
+      comp.queries,
+      props_ref.val,
+      model_sig.peek(),
+      my_shared,
+      queries_map,
+    )
+    for _, bentry in bound_map {
+      if !bentry.placed {
+        (bentry.inst.sync_queries_fn)()
+      }
+    }
+  }
   let sync_subs = () => {
     match comp.subs_fn {
       Some(sf) =>
@@ -3210,9 +3259,13 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     }
   }
   let child_disposed : Ref[Bool] = { val: false, }
+  let synced_after_props : Ref[Bool] = Ref(false)
+  let synced_shared_rev : Ref[Int32] = Ref(-1)
+  let synced_query_rev : Ref[Int32] = Ref(-1)
   dispatch_ref.val = make_queued_dispatcher(child_disposed, fn(msg) {
     rt.record(path, "msg", comp.name)
     dirty.val = true
+    synced_after_props.val = false
     eval_comp_queries(
       rt,
       my_cache,
@@ -3292,8 +3345,11 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
           if !unchanged {
             dirty.val = true
             sync_bound()
-            sync_queries()
+            sync_self_queries()
             sync_subs()
+            synced_after_props.val = true
+            synced_shared_rev.val = rt.shared_rev
+            synced_query_rev.val = my_cache.rev
           }
           true
         }
@@ -3314,8 +3370,15 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         _ => ()
       }
       let t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
-      sync_bound()
-      sync_queries()
+      if synced_after_props.val &&
+        synced_shared_rev.val == rt.shared_rev &&
+        synced_query_rev.val == my_cache.rev {
+        synced_after_props.val = false
+      } else {
+        synced_after_props.val = false
+        sync_bound()
+        sync_self_queries()
+      }
       let h : ViewCtx[Props] = {
         props_val: props_ref.val,
         instance_path: path,
@@ -3541,6 +3604,25 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       (bentry.inst.sync_queries_fn)()
     }
   }
+  let sync_self_queries = () => {
+    for pinst in provider_insts {
+      (pinst.sync_queries_fn)()
+    }
+    eval_comp_queries(
+      rt,
+      my_cache,
+      comp.queries,
+      props_ref.val,
+      model_sig.peek(),
+      my_shared,
+      queries_map,
+    )
+    for _, bentry in bound_map {
+      if !bentry.placed {
+        (bentry.inst.sync_queries_fn)()
+      }
+    }
+  }
   let sync_subs = () => {
     for pinst in provider_insts {
       (pinst.sync_subs_fn)()
@@ -3615,7 +3697,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   let render_fn = () => {
     let ren_t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
     sync_bound()
-    sync_queries()
+    sync_self_queries()
     let vn = comp.run_view_internal(
       props_ref.val,
       model_sig.peek(),

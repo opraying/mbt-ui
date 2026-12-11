@@ -90,13 +90,21 @@ priv enum FlatVNode {
 }
 
 ///|
+priv struct LiveEventSlot {
+  ev_name : String
+  sub : @JsRuntime.Subscription
+  pd_ref : Ref[@Ui.PreventDefault]
+  cb_ref : Ref[(@Ui.DomEventPayload) -> Unit]
+}
+
+///|
 priv struct LiveElemState {
   el : @Dom.Element
   tag : String
   key : String?
   attrs : Map[String, String]
   props : Map[String, @Ui.PropValue]
-  subs : Array[@JsRuntime.Subscription]
+  mut event_slots : Array[LiveEventSlot]
   mut escape_cb : ((@Ui.DomEventPayload) -> Unit)?
   mut dyn_owner : @Reactive.Owner?
   mut children : Array[LiveDom]
@@ -306,10 +314,10 @@ fn dispose_live(live : LiveDom, remove_from_parent : Bool) -> Unit {
         dispose_live(c, false)
       }
       es.children = []
-      for s in es.subs {
-        s.cancel()
+      for slot in es.event_slots {
+        slot.sub.cancel()
       }
-      es.subs.clear()
+      es.event_slots.clear()
       es.escape_cb = None
       hide_popover_if_open(es.el)
       if remove_from_parent {
@@ -458,35 +466,59 @@ fn sync_element_data(
   for k, v in next_props {
     es.props[k] = v
   }
-  // 3. Rebind element-local event listeners cleanly.
-  for s in es.subs {
-    s.cancel()
-  }
-  es.subs.clear()
+  // 3. Diff element-local event listeners in-place cleanly.
   es.escape_cb = None
-  let target = es.el.as_event_target()
-  for ev_entry in events {
-    let ev_name = ev_entry.0
-    let pd = ev_entry.1
-    let cb = ev_entry.2
-    if ev_name == "keydown" && next_attrs.get("popover") == Some("manual") {
-      es.escape_cb = Some(cb)
+  if !(events.is_empty() && es.event_slots.is_empty()) {
+    let target = es.el.as_event_target()
+    let used : Array[Bool] = Array::make(es.event_slots.length(), false)
+    let next_slots : Array[LiveEventSlot] = Array(capacity=events.length())
+    for ev_entry in events {
+      let ev_name = ev_entry.0
+      let pd = ev_entry.1
+      let cb = ev_entry.2
+      if ev_name == "keydown" && next_attrs.get("popover") == Some("manual") {
+        es.escape_cb = Some(cb)
+      }
+      let mut matched_idx = -1
+      for i = 0; i < es.event_slots.length(); i = i + 1 {
+        if !used[i] && es.event_slots[i].ev_name == ev_name {
+          matched_idx = i
+          break
+        }
+      }
+      if matched_idx >= 0 {
+        used[matched_idx] = true
+        let slot = es.event_slots[matched_idx]
+        slot.pd_ref.val = pd
+        slot.cb_ref.val = cb
+        next_slots.push(slot)
+      } else {
+        let pd_ref : Ref[@Ui.PreventDefault] = Ref(pd)
+        let cb_ref : Ref[(@Ui.DomEventPayload) -> Unit] = Ref(cb)
+        let sub = target.on(ev_name, fn(raw_ev) {
+          let cur_pd = pd_ref.val
+          if cur_pd == Always {
+            raw_ev.prevent_default() catch {
+              _ => ()
+            }
+          }
+          let payload = extract_event_payload(raw_ev)
+          (cb_ref.val)(payload)
+          if cur_pd == WhenHandled && payload.is_default_prevented() {
+            raw_ev.prevent_default() catch {
+              _ => ()
+            }
+          }
+        })
+        next_slots.push({ ev_name, sub, pd_ref, cb_ref, })
+      }
     }
-    let sub = target.on(ev_name, fn(raw_ev) {
-      if pd == Always {
-        raw_ev.prevent_default() catch {
-          _ => ()
-        }
+    for i = 0; i < es.event_slots.length(); i = i + 1 {
+      if !used[i] {
+        es.event_slots[i].sub.cancel()
       }
-      let payload = extract_event_payload(raw_ev)
-      cb(payload)
-      if pd == WhenHandled && payload.is_default_prevented() {
-        raw_ev.prevent_default() catch {
-          _ => ()
-        }
-      }
-    })
-    es.subs.push(sub)
+    }
+    es.event_slots = next_slots
   }
   match es.escape_cb {
     Some(cb) if next_attrs.get("data-state") == Some("open") =>
@@ -549,7 +581,7 @@ fn create_live_node(
         key,
         attrs: Map([]),
         props: Map([]),
-        subs: [],
+        event_slots: [],
         escape_cb: None,
         dyn_owner: None,
         children: [],
@@ -827,7 +859,7 @@ fn hydrate_children(
                 key,
                 attrs: Map([]),
                 props: Map([]),
-                subs: [],
+                event_slots: [],
                 escape_cb: None,
                 dyn_owner: None,
                 children: [],

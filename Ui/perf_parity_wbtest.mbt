@@ -346,3 +346,51 @@ test "eval_field_errors matches the trimmed-copy reference" {
     assert_eq(eval_field_errors(f, v), ref_eval_field_errors(f, v))
   }
 }
+
+///|
+priv suberror PerfDepthErr
+
+///|
+test "sync_self_queries avoids quadratic query arg evaluations during render" {
+  let arg_evals = Ref(0)
+  let data_q : BoundQuery[Int32, Int32, PerfDepthErr] = BoundQuery::make_sync(
+    "depth/q",
+    fn(arg) { arg + 1 },
+  )
+  let q_slot = data_q.slot("depth-q", fn(_props : Int32, model : Int32) {
+    arg_evals.val += 1
+    Some(model)
+  })
+  let leaf : UiComp[Int32, Int32, Int32, NoEnv] = UiComp::make(
+    "Leaf",
+    init=fn(ctx) { ctx.set(ctx.props()) },
+    update=fn(ctx, msg) { ctx.set(ctx.model() + msg) },
+    queries=[q_slot.decl()],
+    view=fn(h, _m) {
+      let v = q_slot.read(h).value().unwrap_or(0)
+      h.text("leaf:\{v}")
+    },
+  ).provide_query(data_q)
+  let mid : UiComp[Int32, Int32, Int32, NoEnv] = UiComp::make(
+    "Mid",
+    init=fn(ctx) { ctx.set(ctx.props()) },
+    update=fn(ctx, msg) { ctx.set(ctx.model() + msg) },
+    view=fn(h, m) { h.child(leaf, m) },
+  )
+  let root : UiComp[Int32, Int32, Int32, NoEnv] = UiComp::make(
+    "Root",
+    init=fn(ctx) { ctx.set(ctx.props()) },
+    update=fn(ctx, msg) { ctx.set(ctx.model() + msg) },
+    view=fn(h, m) { h.child(mid, m) },
+  )
+  let tree = MountedTree::mount(root, 1, RuntimeContext::new())
+  ignore(tree.render())
+  let evals_before_render = arg_evals.val
+  arg_evals.val = 0
+  // Re-rendering from root must evaluate Leaf's query args once during its own render (O(N)),
+  // not 3x across Root -> Mid -> Leaf under recursive sync_queries.
+  ignore(tree.render())
+  assert_true(evals_before_render > 0)
+  assert_eq(arg_evals.val, 1)
+  tree.dispose()
+}
