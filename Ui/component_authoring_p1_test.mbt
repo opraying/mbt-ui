@@ -456,3 +456,141 @@ test "create-component-per-render pattern with remount_on_props_mismatch=true re
   assert_eq(builds.val, 3)
   tree.dispose()
 }
+
+///|
+/// Emitting variant of the create-component-per-render helper above: mints
+/// a brand-new `UiEmitComp` (new `props_slot` AND `ev_slot`) on every call,
+/// and emits `"clicked"` on click so parent `on_emit` delivery is observable.
+fn fresh_dyn_emitter(
+  builds : Ref[Int32],
+  opt_in : Bool,
+) -> @Ui.UiEmitComp[Unit, Int32, String, String, @Ui.NoEnv] {
+  @Ui.UiEmitComp::make(
+    "FreshDynEmitter",
+    init=fn(ctx) {
+      builds.val += 1
+      ctx.set(0)
+    },
+    update=fn(ctx, _msg) { ctx.set(ctx.model() + 1).emit("clicked") },
+    view=fn(h, count) {
+      h
+      .el("button")
+      .on_click("inc")
+      .text_child("freshdynemit=" + count.to_string())
+    },
+    remount_on_props_mismatch=opt_in,
+  )
+}
+
+///|
+/// B4 regression: a fresh emitting comp per parent render with DEFAULT
+/// flags. Each fresh comp carries a new `props_slot`, so reconciliation
+/// retains the mount-time instance; it must also retain the mount-time
+/// emit handler. Installing the new wrapper (which unpacks with the new
+/// comp's fresh `ev_slot`) on the retained instance — which packs events
+/// with the mount-time `ev_slot` — silently dropped every event.
+test "fresh-comp-per-render emitter (default flags) still delivers events after parent re-renders (B4)" {
+  let builds : Ref[Int32] = Ref(0)
+  // Model: (generation captured by the on_emit closure, received log)
+  let parent : @Ui.UiComp[Unit, (Int32, Array[String]), String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "FreshDynEmitParent",
+    init=fn(ctx) { ctx.set((0, [])) },
+    update=fn(ctx, msg) {
+      let (gen, log) = ctx.model()
+      if msg == "tick" {
+        ctx.set((gen + 1, log))
+      } else if msg.has_prefix("child:") {
+        let next_log = log.copy()
+        next_log.push(msg)
+        ctx.set((gen, next_log))
+      } else {
+        ctx.set((gen, log))
+      }
+    },
+    view=fn(h, st) {
+      let gen = st.0
+      // A fresh emitting comp (new props/ev slots) on every parent render.
+      let comp = fresh_dyn_emitter(builds, false)
+      h.child_on(comp, (), on_emit=fn(ev) {
+        Some("child:g" + gen.to_string() + ":" + ev)
+      })
+    },
+  )
+  let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
+  assert_true(extract_text(tree.render()).contains("freshdynemit=0"))
+  assert_eq(builds.val, 1)
+  // Three parent re-renders, each minting a fresh comp. The retained
+  // instance must keep init having run exactly once.
+  let mut rendered = tree.render()
+  for _ in 0..<3 {
+    tree.send("tick")
+    rendered = tree.render()
+  }
+  assert_eq(builds.val, 1)
+  assert_true(extract_text(rendered).contains("freshdynemit=0"))
+  // Click after the re-renders: the event MUST reach the parent (through
+  // the mount-time on_emit closure, generation 0 — retained-emit semantics).
+  assert_true(fire_first_button(rendered))
+  assert_eq(tree.model().1, ["child:g0:clicked"])
+  assert_eq(builds.val, 1)
+  // Child internal state survived the re-renders (now incremented by click).
+  assert_true(extract_text(tree.render()).contains("freshdynemit=1"))
+  assert_eq(builds.val, 1)
+  tree.dispose()
+}
+
+///|
+/// B4 regression, spec-side opt-in: same fresh-comp-per-render emitter, but
+/// only the NEW comps opt in (mount-time comp has default flags). The
+/// remount decision is old-instance flag OR new-spec flag, so the tick
+/// render must dispose/remount the retained instance and deliver the next
+/// event through the LATEST on_emit closure.
+test "fresh-comp-per-render emitter with opt-in on the new comp only remounts and reaches latest on_emit (B4)" {
+  let builds : Ref[Int32] = Ref(0)
+  // Model: (generation captured by the on_emit closure, received log)
+  let parent : @Ui.UiComp[Unit, (Int32, Array[String]), String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "FreshDynEmitOptInParent",
+    init=fn(ctx) { ctx.set((0, [])) },
+    update=fn(ctx, msg) {
+      let (gen, log) = ctx.model()
+      if msg == "tick" {
+        ctx.set((gen + 1, log))
+      } else if msg.has_prefix("child:") {
+        let next_log = log.copy()
+        next_log.push(msg)
+        ctx.set((gen, next_log))
+      } else {
+        ctx.set((gen, log))
+      }
+    },
+    view=fn(h, st) {
+      let gen = st.0
+      // Mount-time comp (gen 0) uses default flags; comps minted after the
+      // first tick opt in via the spec flag only.
+      let comp = fresh_dyn_emitter(builds, gen > 0)
+      h.child_on(comp, (), on_emit=fn(ev) {
+        Some("child:g" + gen.to_string() + ":" + ev)
+      })
+    },
+  )
+  let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
+  let first = tree.render()
+  assert_true(extract_text(first).contains("freshdynemit=0"))
+  assert_eq(builds.val, 1)
+  // Sanity: before any tick the mount-time instance emits via gen-0 closure.
+  assert_true(fire_first_button(first))
+  assert_eq(tree.model().1, ["child:g0:clicked"])
+  assert_true(extract_text(tree.render()).contains("freshdynemit=1"))
+  // Tick: the new comp opts in (spec side only; retained instance flag is
+  // false), props probe rejects, so the instance remounts fresh — init
+  // re-runs and internal state resets to 0.
+  tree.send("tick")
+  let second = tree.render()
+  assert_eq(builds.val, 2)
+  assert_true(extract_text(second).contains("freshdynemit=0"))
+  // The remounted instance emits through the latest (gen-1) on_emit closure.
+  assert_true(fire_first_button(second))
+  assert_eq(tree.model().1, ["child:g0:clicked", "child:g1:clicked"])
+  assert_eq(builds.val, 2)
+  tree.dispose()
+}

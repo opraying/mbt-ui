@@ -144,6 +144,7 @@ pub struct ChildMount[Msg] {
   key : String
   props_dyn : Dyn
   mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String, String) -> ChildInstance
+  remount_on_props_mismatch : Bool
   on_emit : (Dyn) -> Msg?
 }
 

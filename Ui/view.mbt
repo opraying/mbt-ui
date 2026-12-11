@@ -138,6 +138,16 @@ pub struct ChildMount[Msg] {
   key : String
   props_dyn : Dyn
   mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String, String) -> ChildInstance
+  // Opt-in carried from the NEW component definition at node-construction
+  // time (`child`/`child_on` set it from their comp; feature nodes set
+  // `false` — the implementation comp is unknown there, so the retained
+  // instance's own flag governs). Reconciliation consults it ONLY after
+  // the retained instance rejects the new props via the probe-only
+  // `ChildInstance::accepts_props`: old-instance flag OR this flag opts
+  // into dispose-and-remount; with neither set, the instance keeps BOTH
+  // its old props and its mount-time emit handler (see
+  // `child_reconcile_action`).
+  remount_on_props_mismatch : Bool
   on_emit : (Dyn) -> Msg?
 }
 
@@ -291,6 +301,7 @@ fn[A, B] map_vnode(node : VNode[A], f : (A) -> B) -> VNode[B] {
         key: cm.key,
         props_dyn: cm.props_dyn,
         mount_fn: cm.mount_fn,
+        remount_on_props_mismatch: cm.remount_on_props_mismatch,
         on_emit: fn(d) {
           match prev_emit(d) {
             Some(a) => Some(f(a))

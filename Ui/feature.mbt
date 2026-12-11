@@ -77,6 +77,15 @@ pub fn[Props, Model, Msg, R] Feature::to_layer(
       // Propagate the inner instance's opt-in: reconciliation remounts
       // this wrapper only when the implementation comp opted in.
       remount_on_props_mismatch: inner.remount_on_props_mismatch,
+      // Probe propagates to the inner instance (through the feature
+      // props slot), so reconciliation never installs a refreshed emit
+      // handler on a wrapper whose inner instance rejects the props (B4).
+      accepts_props: fn(next_feat_props_dyn) {
+        match feat_props_slot.unpack(next_feat_props_dyn) {
+          Some(next_p) => (inner.accepts_props)(comp_props_slot.pack(next_p))
+          None => false
+        }
+      },
       update_emit_fn: fn(next_emit_up) { (inner.update_emit_fn)(next_emit_up) },
       update_props: fn(next_feat_props_dyn) {
         match feat_props_slot.unpack(next_feat_props_dyn) {
@@ -137,6 +146,15 @@ pub fn[Props, Model, Msg, Ev, R] Feature::to_emit_layer(
       // Propagate the inner instance's opt-in: reconciliation remounts
       // this wrapper only when the implementation comp opted in.
       remount_on_props_mismatch: inner.remount_on_props_mismatch,
+      // Probe propagates to the inner instance (through the feature
+      // props slot), so reconciliation never installs a refreshed emit
+      // handler on a wrapper whose inner instance rejects the props (B4).
+      accepts_props: fn(next_feat_props_dyn) {
+        match feat_props_slot.unpack(next_feat_props_dyn) {
+          Some(next_p) => (inner.accepts_props)(comp_props_slot.pack(next_p))
+          None => false
+        }
+      },
       // Re-bridge the inner emit handler onto the latest outer emit-up so
       // reconciliation updates reach this feature's implementation.
       update_emit_fn: fn(next_emit_up) {
@@ -173,6 +191,10 @@ fn make_fallback_instance(
   {
     // Fallback instances never remount on props mismatch.
     remount_on_props_mismatch: false,
+    // No props type to reject: accepts everything, so reconciliation
+    // takes the Refresh path (emit update is a no-op below) and the
+    // always-`true` `update_props` keeps it from remount-looping.
+    accepts_props: fn(_) { true },
     update_emit_fn: fn(_) { () },
     // No props type to mismatch: always "applied" so reconciliation
     // never remount-loops on the fallback.
@@ -229,6 +251,9 @@ pub fn[Props, Msg, FProps, R] ViewCtx::feature(
       key,
       props_dyn: feat.props_slot.pack(props),
       mount_fn,
+      // The implementation comp is unknown at construction, so the spec
+      // side never opts in; the retained instance's own flag governs.
+      remount_on_props_mismatch: false,
       on_emit: fn(_) { None },
     }),
     phantom: None,
@@ -278,6 +303,9 @@ pub fn[Props, Msg, FProps, FEv, R] ViewCtx::feature_on(
       key,
       props_dyn: feat.props_slot.pack(props),
       mount_fn,
+      // The implementation comp is unknown at construction, so the spec
+      // side never opts in; the retained instance's own flag governs.
+      remount_on_props_mismatch: false,
       on_emit: fn(d) {
         match ev_slot.unpack(d) {
           Some(ev) => on_emit(ev)

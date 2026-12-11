@@ -365,9 +365,13 @@ pub fn[Props, Model, Msg, R] UiComp::make(
   model_codec? : Codec[Model],
   // Opt-in (default `false`): when a different component definition
   // reconciles under the same comp_name+key and this instance's props
-  // cannot be unpacked, dispose this instance and remount fresh.
-  // With the default, the existing instance is retained with its old
-  // props — required by the create-component-per-render pattern
+  // cannot be unpacked (probe: `ChildInstance::accepts_props`), dispose
+  // this instance and remount fresh. The opt-in may come from EITHER
+  // side — this instance's flag or the new spec's flag (carried from the
+  // new comp on the Child/bound spec) — and is consulted only on probe
+  // rejection. With no opt-in, the existing instance is retained with
+  // BOTH its old props and its mount-time emit handler untouched —
+  // required by the create-component-per-render pattern
   // (`reactive_dyn`/`reactive_scoped`), where every fresh comp carries a
   // new `props_slot` and opt-in would remount on every parent render.
   remount_on_props_mismatch~ : Bool = false,
@@ -684,9 +688,13 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(
   model_codec? : Codec[Model],
   // Opt-in (default `false`): when a different component definition
   // reconciles under the same comp_name+key and this instance's props
-  // cannot be unpacked, dispose this instance and remount fresh.
-  // With the default, the existing instance is retained with its old
-  // props — required by the create-component-per-render pattern
+  // cannot be unpacked (probe: `ChildInstance::accepts_props`), dispose
+  // this instance and remount fresh. The opt-in may come from EITHER
+  // side — this instance's flag or the new spec's flag (carried from the
+  // new comp on the Child/bound spec) — and is consulted only on probe
+  // rejection. With no opt-in, the existing instance is retained with
+  // BOTH its old props and its mount-time emit handler untouched —
+  // required by the create-component-per-render pattern
   // (`reactive_dyn`/`reactive_scoped`), where every fresh comp carries a
   // new `props_slot` and opt-in would remount on every parent render.
   remount_on_props_mismatch~ : Bool = false,
@@ -866,6 +874,7 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
       key,
       props_dyn: comp.props_slot.pack(props),
       mount_fn,
+      remount_on_props_mismatch: comp.remount_on_props_mismatch,
       on_emit: fn(_) { None },
     }),
     phantom: None,
@@ -910,6 +919,7 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
       key,
       props_dyn: comp.props_slot.pack(props),
       mount_fn,
+      remount_on_props_mismatch: comp.remount_on_props_mismatch,
       on_emit: fn(d) {
         match ev_slot.unpack(d) {
           Some(ev) => on_emit(ev)
@@ -959,12 +969,21 @@ pub struct ChildInstance {
   // Returns `false` when `props_dyn` cannot be unpacked into this
   // instance's props type (a different component definition reconciled
   // under the same name+key). Reconciliation disposes this instance and
-  // remounts fresh with the new props ONLY when
-  // `remount_on_props_mismatch` (carried from the component definition
-  // at mount) is set; otherwise the instance is retained with its old
-  // props unchanged, so components created fresh per render (each with
-  // a new `props_slot`) stay stable.
+  // remounts fresh with the new props ONLY when remount was opted in on
+  // either side (`remount_on_props_mismatch` carried from the component
+  // definition at mount, or the new spec's flag); otherwise the instance
+  // is retained with BOTH its old props and mount-time emit handler
+  // unchanged, so components created fresh per render (each with a new
+  // `props_slot`) stay stable.
   priv update_props : (Dyn) -> Bool
+  // Probe-only unpack test: `true` iff `props_dyn` unpacks into this
+  // instance's props type. No state change. Reconciliation probes this
+  // FIRST, before deciding whether to install a new emit handler: on
+  // `false` with no remount opt-in, NEITHER props nor emit are touched,
+  // because the new wrapper unpacks events with the NEW comp's
+  // `ev_slot` while a retained instance packs with the OLD comp's —
+  // installing it would silently drop every event it emits (B4).
+  priv accepts_props : (Dyn) -> Bool
   priv remount_on_props_mismatch : Bool
   // Replace the emit-up handler captured at mount; reconciliation calls this
   // on every re-render so events reach the latest `on_emit` closure, not the
@@ -2171,6 +2190,49 @@ fn effective_child_key(
 }
 
 ///|
+/// What probe-first reconciliation may do with an existing child instance
+/// when a new spec for the same identity arrives (shared by the Child path
+/// in `render_vnode_with_children` and the bound-child path in
+/// `sync_bound_children`):
+///
+/// - `Refresh`: the instance accepts the new props — install the new
+///   emit wrapper FIRST, then update props (latest closure wins, and a
+///   synchronous emission during the props sync reaches it).
+/// - `Remount`: the instance rejects the new props AND remount was opted
+///   in on either side (retained instance's flag OR the new spec's flag,
+///   carried from the new comp at construction) — dispose and remount
+///   fresh with the new props/emit.
+/// - `Retain`: the instance rejects the new props and neither side opted
+///   in — touch NEITHER props NOR emit. Installing the new wrapper here
+///   is B4: it unpacks events with the NEW comp's fresh `ev_slot`, while
+///   the retained instance emits packed with the OLD comp's `ev_slot`,
+///   so every event would silently fail to unpack and be dropped. This
+///   is the common create-component-per-render case (`reactive_dyn` /
+///   `reactive_scoped` mint a new comp — new `props_slot` AND `ev_slot` —
+///   on every parent render), so retained instances keep their
+///   mount-time props and emit handler exactly as before 0.5.5.
+priv enum ChildReconcileAction {
+  Refresh
+  Remount
+  Retain
+}
+
+///|
+fn child_reconcile_action(
+  inst : ChildInstance,
+  spec_remount_on_props_mismatch : Bool,
+  props_dyn : Dyn,
+) -> ChildReconcileAction {
+  if (inst.accepts_props)(props_dyn) {
+    Refresh
+  } else if inst.remount_on_props_mismatch || spec_remount_on_props_mismatch {
+    Remount
+  } else {
+    Retain
+  }
+}
+
+///|
 fn bound_lookup_key(slot_name : String, item_key : String?) -> String {
   match item_key {
     None => "s:" + slot_name
@@ -2227,37 +2289,50 @@ fn[Props, Model, Msg, R] sync_bound_children(
       }
       match bound_map.get(lkey) {
         Some(existing) if existing.instance_key == spec.instance_key => {
-          // Refresh the emit handler (same wrapper construction as creation,
-          // preserving deferred-while-mounting) before updating props, so a
-          // synchronous emission during the props sync reaches the latest
-          // `on_emit`, not the mount-time closure.
+          // Probe FIRST (see `child_reconcile_action`): only an instance
+          // that accepts the new props gets the emit refresh (same wrapper
+          // construction as creation, preserving deferred-while-mounting)
+          // before the props update, so a synchronous emission during the
+          // props sync reaches the latest `on_emit`. On rejection with no
+          // opt-in on either side, neither emit nor props are touched — the
+          // retained instance keeps emitting through its mount-time wrapper,
+          // whose `ev_slot` matches the slot it packs events with (B4).
           let emit_up = make_bound_emit_up(
             spec.on_emit,
             mounting,
             deferred_msgs,
             dispatch,
           )
-          (existing.inst.update_emit_fn)(emit_up)
-          if !(existing.inst.update_props)(spec.props_dyn) &&
-            existing.inst.remount_on_props_mismatch {
-            // Unpack failure on a comp that opted in: a different
-            // component definition reconciled under the same slot/key.
-            // Dispose the stale instance and remount fresh (init
-            // emissions stay deferred via `emit_up`). Without opt-in the
-            // instance is retained with its old props unchanged.
-            (existing.inst.dispose_fn)()
-            let inst = (spec.mount_fn)(
+          match
+            child_reconcile_action(
+              existing.inst,
+              spec.remount_on_props_mismatch,
               spec.props_dyn,
-              emit_up,
-              rt,
-              parent_path,
-              bound_segment,
-            )
-            bound_map[lkey] = {
-              instance_key: spec.instance_key,
-              inst,
-              parked: false,
-              placed: false,
+            ) {
+            Refresh => {
+              (existing.inst.update_emit_fn)(emit_up)
+              ignore((existing.inst.update_props)(spec.props_dyn))
+            }
+            Retain => ()
+            Remount => {
+              // Props-probe rejection with opt-in on either side: a
+              // different component definition reconciled under the same
+              // slot/key. Dispose the stale instance and remount fresh
+              // (init emissions stay deferred via `emit_up`).
+              (existing.inst.dispose_fn)()
+              let inst = (spec.mount_fn)(
+                spec.props_dyn,
+                emit_up,
+                rt,
+                parent_path,
+                bound_segment,
+              )
+              bound_map[lkey] = {
+                instance_key: spec.instance_key,
+                inst,
+                parked: false,
+                placed: false,
+              }
             }
           }
         }
@@ -2423,34 +2498,43 @@ fn[Msg] render_vnode_with_children(
       rt.current_cache = cache
       let inst = match children_map.get(ckey) {
         Some(existing) => {
-          // Refresh the emit handler to the latest `on_emit` closure (same
-          // wrapper construction as creation) before updating props, so a
+          // Probe FIRST (see `child_reconcile_action`): only an instance
+          // that accepts the new props gets the emit refresh (same wrapper
+          // construction as creation) before the props update, so a
           // synchronous emission during the props sync reaches the newest
-          // closure, not the mount-time one.
+          // `on_emit` closure. On rejection with no opt-in on either side,
+          // neither emit nor props are touched — the retained instance
+          // keeps emitting through its mount-time wrapper, whose
+          // `ev_slot` matches the slot it packs events with (B4).
           let emit_up = make_child_emit_up(cm.on_emit, dispatch)
-          (existing.update_emit_fn)(emit_up)
-          if (existing.update_props)(cm.props_dyn) ||
-            !existing.remount_on_props_mismatch {
-            // Props applied, or unpack failed on a comp that did not
-            // opt in: retain the existing instance (old props unchanged
-            // on mismatch — the create-per-render pattern depends on
-            // this stability).
-            existing
-          } else {
-            // Unpack failure on a comp that opted in: a different
-            // component definition reconciled under the same
-            // comp_name+key. Dispose the stale instance and remount
-            // fresh with the new props.
-            (existing.dispose_fn)()
-            let created = (cm.mount_fn)(
+          match
+            child_reconcile_action(
+              existing,
+              cm.remount_on_props_mismatch,
               cm.props_dyn,
-              emit_up,
-              rt,
-              parent_path,
-              eff_key,
-            )
-            children_map[ckey] = created
-            created
+            ) {
+            Refresh => {
+              (existing.update_emit_fn)(emit_up)
+              ignore((existing.update_props)(cm.props_dyn))
+              existing
+            }
+            Retain => existing
+            Remount => {
+              // Props-probe rejection with opt-in on either side: a
+              // different component definition reconciled under the same
+              // comp_name+key. Dispose the stale instance and remount
+              // fresh with the new props.
+              (existing.dispose_fn)()
+              let created = (cm.mount_fn)(
+                cm.props_dyn,
+                emit_up,
+                rt,
+                parent_path,
+                eff_key,
+              )
+              children_map[ckey] = created
+              created
+            }
           }
         }
         None => {
@@ -2800,6 +2884,12 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
   )
   let inst : ChildInstance = {
     remount_on_props_mismatch: comp.remount_on_props_mismatch,
+    accepts_props: fn(next_p_dyn) {
+      match comp.props_slot.unpack(next_p_dyn) {
+        Some(_) => true
+        None => false
+      }
+    },
     // Non-emitting component: emit-handler updates are a no-op.
     update_emit_fn: fn(_) { () },
     update_props: fn(next_p_dyn) {
@@ -2822,9 +2912,11 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
           true
         }
         // Different props definition under the same name+key: signal
-        // unpack failure via `false`. The reconciler remounts only if
-        // this comp opted in (`remount_on_props_mismatch`); otherwise it
-        // retains this instance with its old props unchanged.
+        // unpack failure via `false` (the reconciler normally probes with
+        // `accepts_props` first). Remounts only when either this instance
+        // or the new spec opted in (`remount_on_props_mismatch`); otherwise
+        // the instance is retained with its old props AND mount-time emit
+        // handler both untouched.
         None => false
       }
     },
@@ -3139,6 +3231,12 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   )
   {
     remount_on_props_mismatch: comp.remount_on_props_mismatch,
+    accepts_props: fn(next_p_dyn) {
+      match comp.props_slot.unpack(next_p_dyn) {
+        Some(_) => true
+        None => false
+      }
+    },
     update_emit_fn: fn(next_emit_up) { emit_ref.val = next_emit_up },
     update_props: fn(next_p_dyn) {
       match comp.props_slot.unpack(next_p_dyn) {
@@ -3157,9 +3255,11 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
           true
         }
         // Different props definition under the same name+key: signal
-        // unpack failure via `false`. The reconciler remounts only if
-        // this comp opted in (`remount_on_props_mismatch`); otherwise it
-        // retains this instance with its old props unchanged.
+        // unpack failure via `false` (the reconciler normally probes with
+        // `accepts_props` first). Remounts only when either this instance
+        // or the new spec opted in (`remount_on_props_mismatch`); otherwise
+        // the instance is retained with its old props AND mount-time emit
+        // handler both untouched.
         None => false
       }
     },

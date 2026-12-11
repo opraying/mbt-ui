@@ -73,6 +73,7 @@ test "bound child (bind_child/BoundPlace) reconciliation updates on_emit to the 
           instance_key: spec.instance_key,
           props_dyn: spec.props_dyn,
           mount_fn: spec.mount_fn,
+          remount_on_props_mismatch: spec.remount_on_props_mismatch,
           on_emit: fn(d) {
             match (spec.on_emit)(d) {
               Some(m) => Some("child:g" + gen.to_string() + ":" + m)

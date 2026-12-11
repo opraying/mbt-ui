@@ -9,6 +9,12 @@ priv struct BoundChildSpec[Msg] {
   // Trailing args: reconciling parent path + bound segment (`~slot[key]`);
   // the closure builds `parent_path + "/" + segment` as the instance path.
   mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String, String) -> ChildInstance
+  // Opt-in carried from the bound comp at `bind_child*` construction
+  // (see `ChildMount::remount_on_props_mismatch`): reconciliation
+  // remounts on props-probe rejection when either this flag or the
+  // retained instance's own flag is set; otherwise neither props nor
+  // emit are touched on rejection (B4).
+  remount_on_props_mismatch : Bool
   on_emit : (Dyn) -> Msg?
 }
 
@@ -173,6 +179,7 @@ pub fn[CProps, CModel, CMsg, R, PProps, PModel, PMsg] UiComp::bind_child(
             instance_key: inst_key,
             props_dyn: comp.props_slot.pack(c_props),
             mount_fn,
+            remount_on_props_mismatch: comp.remount_on_props_mismatch,
             on_emit: fn(_) { None },
           },
         ]
@@ -222,6 +229,7 @@ pub fn[CProps, CModel, CMsg, R, PProps, PModel, PMsg] UiComp::bind_child_opt(
                 instance_key: inst_key,
                 props_dyn: comp.props_slot.pack(c_props),
                 mount_fn,
+                remount_on_props_mismatch: comp.remount_on_props_mismatch,
                 on_emit: fn(_) { None },
               },
             ]
@@ -269,6 +277,7 @@ pub fn[CProps, CModel, CMsg, R, PProps, PModel, PMsg] UiComp::bind_child_many(
             instance_key: k,
             props_dyn: comp.props_slot.pack(c_props),
             mount_fn,
+            remount_on_props_mismatch: comp.remount_on_props_mismatch,
             on_emit: fn(_) { None },
           })
         }
@@ -325,6 +334,7 @@ pub fn[CProps, CModel, CMsg, Ev, R, PProps, PModel, PMsg] UiEmitComp::bind_child
             instance_key: inst_key,
             props_dyn: comp.props_slot.pack(c_props),
             mount_fn,
+            remount_on_props_mismatch: comp.remount_on_props_mismatch,
             on_emit: map_emit,
           },
         ]
@@ -382,6 +392,7 @@ pub fn[CProps, CModel, CMsg, Ev, R, PProps, PModel, PMsg] UiEmitComp::bind_child
                 instance_key: inst_key,
                 props_dyn: comp.props_slot.pack(c_props),
                 mount_fn,
+                remount_on_props_mismatch: comp.remount_on_props_mismatch,
                 on_emit: map_emit,
               },
             ]
@@ -431,6 +442,7 @@ pub fn[CProps, CModel, CMsg, Ev, R, PProps, PModel, PMsg] UiEmitComp::bind_child
             instance_key: k,
             props_dyn: comp.props_slot.pack(c_props),
             mount_fn,
+            remount_on_props_mismatch: comp.remount_on_props_mismatch,
             on_emit: fn(d : Dyn) -> PMsg? {
               match ev_slot.unpack(d) {
                 Some(ev) => on_emit(ev, k)
