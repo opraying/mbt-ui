@@ -822,10 +822,12 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
   props : CProps,
   key~ : String = "",
 ) -> ViewNode[Msg, CR] {
+  ignore(self)
   let mount_fn = fn(
     p_dyn : Dyn,
     _emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
+    parent_path : String,
     effective_key : String,
   ) -> ChildInstance {
     mount_comp_instance(
@@ -833,7 +835,7 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
       p_dyn,
       None,
       rt,
-      self.instance_path + "/" + comp.name + "[" + effective_key + "]",
+      parent_path + "/" + comp.name + "[" + effective_key + "]",
     )
   }
   {
@@ -863,11 +865,13 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
   on_emit~ : (CEv) -> Msg?,
   key~ : String = "",
 ) -> ViewNode[Msg, CR] {
+  ignore(self)
   let ev_slot = comp.ev_slot
   let mount_fn = fn(
     p_dyn : Dyn,
     emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
+    parent_path : String,
     effective_key : String,
   ) -> ChildInstance {
     mount_emit_instance(
@@ -875,7 +879,7 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
       p_dyn,
       emit_up,
       rt,
-      self.instance_path + "/" + comp.name + "[" + effective_key + "]",
+      parent_path + "/" + comp.name + "[" + effective_key + "]",
     )
   }
   {
@@ -930,7 +934,11 @@ pub(all) struct PhaseTiming {
 ///|
 /// Type-erased handle to a mounted child component instance.
 pub struct ChildInstance {
-  priv update_props : (Dyn) -> Unit
+  // Returns `false` when `props_dyn` cannot be unpacked into this
+  // instance's props type (a different component definition reconciled
+  // under the same name+key): the caller must dispose this instance and
+  // remount fresh with the new props instead of keeping stale props.
+  priv update_props : (Dyn) -> Bool
   // Replace the emit-up handler captured at mount; reconciliation calls this
   // on every re-render so events reach the latest `on_emit` closure, not the
   // mount-time one. No-op for non-emitting instances.
@@ -2178,41 +2186,62 @@ fn[Props, Model, Msg, R] sync_bound_children(
     for spec in specs {
       let lkey = bound_lookup_key(spec.slot_name, spec.item_key)
       desired[lkey] = true
+      // Path segment appended to the reconciling `parent_path` by the
+      // bound `mount_fn` (see `BoundChildSpec`): `"~slot[key]"`, or
+      // `"~slot"` when neither item nor instance key is present.
+      let bound_segment = match spec.item_key {
+        Some(k) => "~" + spec.slot_name + "[" + k + "]"
+        None =>
+          if spec.instance_key != "" {
+            "~" + spec.slot_name + "[" + spec.instance_key + "]"
+          } else {
+            "~" + spec.slot_name
+          }
+      }
       match bound_map.get(lkey) {
         Some(existing) if existing.instance_key == spec.instance_key => {
           // Refresh the emit handler (same wrapper construction as creation,
           // preserving deferred-while-mounting) before updating props, so a
           // synchronous emission during the props sync reaches the latest
           // `on_emit`, not the mount-time closure.
-          (existing.inst.update_emit_fn)(
-            make_bound_emit_up(spec.on_emit, mounting, deferred_msgs, dispatch),
+          let emit_up = make_bound_emit_up(
+            spec.on_emit,
+            mounting,
+            deferred_msgs,
+            dispatch,
           )
-          (existing.inst.update_props)(spec.props_dyn)
+          (existing.inst.update_emit_fn)(emit_up)
+          if !(existing.inst.update_props)(spec.props_dyn) {
+            // Unpack failure: a different component definition reconciled
+            // under the same slot/key. Dispose the stale instance and
+            // remount fresh (init emissions stay deferred via `emit_up`).
+            (existing.inst.dispose_fn)()
+            let inst = (spec.mount_fn)(
+              spec.props_dyn,
+              emit_up,
+              rt,
+              parent_path,
+              bound_segment,
+            )
+            bound_map[lkey] = {
+              instance_key: spec.instance_key,
+              inst,
+              parked: false,
+              placed: false,
+            }
+          }
         }
         old_opt => {
           match old_opt {
             Some(old) => (old.inst.dispose_fn)()
             None => ()
           }
-          let child_path = match spec.item_key {
-            Some(k) => parent_path + "/~" + spec.slot_name + "[" + k + "]"
-            None =>
-              if spec.instance_key != "" {
-                parent_path +
-                "/~" +
-                spec.slot_name +
-                "[" +
-                spec.instance_key +
-                "]"
-              } else {
-                parent_path + "/~" + spec.slot_name
-              }
-          }
           let inst = (spec.mount_fn)(
             spec.props_dyn,
             make_bound_emit_up(spec.on_emit, mounting, deferred_msgs, dispatch),
             rt,
-            child_path,
+            parent_path,
+            bound_segment,
           )
           bound_map[lkey] = {
             instance_key: spec.instance_key,
@@ -2265,6 +2294,11 @@ fn finalize_bound_placements(bound_map : Map[String, BoundLiveEntry]) -> Unit {
 ///|
 fn[Msg] render_vnode_with_children(
   rt : RuntimeContext,
+  // Instance path of the component whose view produced `node`: the
+  // reconciling parent handed to `ChildMount::mount_fn`. Threaded
+  // unchanged through elements/fragments/bound fallbacks — only a
+  // component instance boundary (a child's own `render_fn`) changes it.
+  parent_path : String,
   node : VNode[Msg],
   dispatch : (Msg) -> Unit,
   children_map : Map[String, ChildInstance],
@@ -2282,7 +2316,8 @@ fn[Msg] render_vnode_with_children(
       for item in items {
         out.push(
           render_vnode_with_children(
-            rt, item, dispatch, children_map, bound_map, seen_keys, shared_env, cache,
+            rt, parent_path, item, dispatch, children_map, bound_map, seen_keys,
+            shared_env, cache,
           ),
         )
       }
@@ -2329,7 +2364,8 @@ fn[Msg] render_vnode_with_children(
       for c in children {
         out_children.push(
           render_vnode_with_children(
-            rt, c, dispatch, children_map, bound_map, seen_keys, shared_env, cache,
+            rt, parent_path, c, dispatch, children_map, bound_map, seen_keys, shared_env,
+            cache,
           ),
         )
       }
@@ -2361,15 +2397,32 @@ fn[Msg] render_vnode_with_children(
           // wrapper construction as creation) before updating props, so a
           // synchronous emission during the props sync reaches the newest
           // closure, not the mount-time one.
-          (existing.update_emit_fn)(make_child_emit_up(cm.on_emit, dispatch))
-          (existing.update_props)(cm.props_dyn)
-          existing
+          let emit_up = make_child_emit_up(cm.on_emit, dispatch)
+          (existing.update_emit_fn)(emit_up)
+          if (existing.update_props)(cm.props_dyn) {
+            existing
+          } else {
+            // Unpack failure: a different component definition reconciled
+            // under the same comp_name+key. Dispose the stale instance
+            // and remount fresh with the new props.
+            (existing.dispose_fn)()
+            let created = (cm.mount_fn)(
+              cm.props_dyn,
+              emit_up,
+              rt,
+              parent_path,
+              eff_key,
+            )
+            children_map[ckey] = created
+            created
+          }
         }
         None => {
           let created = (cm.mount_fn)(
             cm.props_dyn,
             make_child_emit_up(cm.on_emit, dispatch),
             rt,
+            parent_path,
             eff_key,
           )
           children_map[ckey] = created
@@ -2403,8 +2456,8 @@ fn[Msg] render_vnode_with_children(
           match fallback {
             Some(fb) =>
               render_vnode_with_children(
-                rt, fb, dispatch, children_map, bound_map, seen_keys, shared_env,
-                cache,
+                rt, parent_path, fb, dispatch, children_map, bound_map, seen_keys,
+                shared_env, cache,
               )
             None => REmpty
           }
@@ -2729,8 +2782,11 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
             sync_queries()
             sync_subs()
           }
+          true
         }
-        None => ()
+        // Different props definition under the same name+key: signal the
+        // reconciler to dispose this instance and remount fresh.
+        None => false
       }
     },
     render_fn: () => {
@@ -2754,6 +2810,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       let seen : Map[String, Bool] = Map([])
       let rendered = render_vnode_with_children(
         rt,
+        path,
         vn.raw,
         fn(m) { (dispatch_ref.val)(m) },
         children_map,
@@ -3057,8 +3114,11 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
             sync_queries()
             sync_subs()
           }
+          true
         }
-        None => ()
+        // Different props definition under the same name+key: signal the
+        // reconciler to dispose this instance and remount fresh.
+        None => false
       }
     },
     render_fn: () => {
@@ -3083,6 +3143,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       let seen : Map[String, Bool] = Map([])
       let rendered = render_vnode_with_children(
         rt,
+        path,
         vn.raw,
         fn(m) { (dispatch_ref.val)(m) },
         children_map,
@@ -3374,6 +3435,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     let seen : Map[String, Bool] = Map([])
     let rendered = render_vnode_with_children(
       rt,
+      "root",
       vn.raw,
       fn(m) { (dispatch_ref.val)(m) },
       children_map,

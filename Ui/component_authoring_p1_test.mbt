@@ -240,3 +240,123 @@ test "forget_env subtree still resolves ancestor feature capability under the sa
   assert_eq(tree.model(), ["picked:hello"])
   tree.dispose()
 }
+
+///|
+fn switch_like_comp() -> @Ui.UiEmitComp[Unit, Int32, String, String, @Ui.NoEnv] {
+  @Ui.UiEmitComp::make(
+    "Switch",
+    init=fn(ctx) { ctx.set(0) },
+    update=fn(ctx, _msg) { ctx.set(ctx.model() + 1) },
+    view=fn(h, count) {
+      h
+      .el("button")
+      .on_click("toggle")
+      .text_child(h.id("s") + ":" + count.to_string())
+    },
+  )
+}
+
+///|
+test "content-slot children get instance_paths under the reconciling host, not the constructing outer h" {
+  let switch_comp = switch_like_comp()
+  // Host-like wrapper (Dialog stand-in): renders its content prop verbatim.
+  // The content subtree is built by the OUTER component's view with the
+  // outer `h` (simulating `content_slot` packing), so at construction time
+  // the Switch nodes capture `root` as their parent path. Reconciliation
+  // happens inside the host's render pass, and the host's path must win.
+  let dialog : @Ui.UiComp[
+    @Ui.ViewNode[String, @Ui.NoEnv],
+    Unit,
+    String,
+    @Ui.NoEnv,
+  ] = @Ui.UiComp::make(
+    "Dialog",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, _msg) { ctx.set(ctx.model()) },
+    view=fn(h, _) { h.el("section").children([h.props()]) },
+  )
+  let parent : @Ui.UiComp[Unit, Unit, String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "OuterParent",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, _msg) { ctx.set(ctx.model()) },
+    view=fn(h, _) {
+      let content = @Ui.ViewNode::fragment([
+        h.child_on(switch_comp, (), on_emit=fn(ev) { Some(ev) }),
+        h.child_on(switch_comp, (), on_emit=fn(ev) { Some(ev) }),
+      ])
+      h
+      .el("div")
+      .children([
+        h.child_on(switch_comp, (), on_emit=fn(ev) { Some(ev) }),
+        h.child_on(switch_comp, (), on_emit=fn(ev) { Some(ev) }),
+        h.child(dialog, content),
+      ])
+    },
+  )
+  let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
+  let text = extract_text(tree.render())
+  // Outer two at root scope (`#2` positional suffix on the duplicate)...
+  assert_true(text.contains("root/Switch[]-s:0"))
+  assert_true(text.contains("root/Switch[#2]-s:0"))
+  // ...inner two nested under the reconciling host's path, with their own
+  // positional suffixes — no collision with the outer pair.
+  assert_true(text.contains("root/Dialog[]/Switch[]-s:0"))
+  assert_true(text.contains("root/Dialog[]/Switch[#2]-s:0"))
+  assert_false(text.contains("root/Switch[#3]"))
+  tree.dispose()
+}
+
+///|
+test "same comp_name+key with a different props type remounts fresh instead of keeping stale props" {
+  let comp_a : @Ui.UiComp[String, Int32, String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "SwapComp",
+    init=fn(ctx) { ctx.set(0) },
+    update=fn(ctx, _msg) { ctx.set(ctx.model() + 1) },
+    view=fn(h, count) {
+      h
+      .el("button")
+      .on_click("inc")
+      .text_child("A:" + h.props() + "=" + count.to_string())
+    },
+  )
+  let comp_b : @Ui.UiComp[Int32, Int32, String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "SwapComp",
+    init=fn(ctx) { ctx.set(0) },
+    update=fn(ctx, _msg) { ctx.set(ctx.model() + 1) },
+    view=fn(h, count) {
+      h
+      .el("button")
+      .on_click("inc")
+      .text_child("B:" + h.props().to_string() + "=" + count.to_string())
+    },
+  )
+  let parent : @Ui.UiComp[Unit, Bool, String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "SwapParent",
+    init=fn(ctx) { ctx.set(false) },
+    update=fn(ctx, msg) {
+      ctx.set(if msg == "swap" { true } else { ctx.model() })
+    },
+    view=fn(h, swapped) {
+      if swapped {
+        h.child(comp_b, 42)
+      } else {
+        h.child(comp_a, "hello")
+      }
+    },
+  )
+  let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
+  assert_true(extract_text(tree.render()).contains("A:hello=0"))
+  // Give the A instance observable state that a stale keep-alive would retain.
+  assert_true(fire_first_button(tree.render()))
+  assert_true(extract_text(tree.render()).contains("A:hello=1"))
+  // Same comp_name ("SwapComp") + same key (""), different props type/slot:
+  // unpack into the old instance fails, so it must be disposed and B mounted
+  // fresh with the new props and its own initial model.
+  tree.send("swap")
+  let after = extract_text(tree.render())
+  assert_true(after.contains("B:42=0"))
+  assert_false(after.contains("A:hello"))
+  assert_true(fire_first_button(tree.render()))
+  assert_true(extract_text(tree.render()).contains("B:42=1"))
+  tree.dispose()
+}

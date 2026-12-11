@@ -143,7 +143,7 @@ pub struct ChildMount[Msg] {
   comp_name : String
   key : String
   props_dyn : Dyn
-  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String) -> ChildInstance
+  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String, String) -> ChildInstance
   on_emit : (Dyn) -> Msg?
 }
 
@@ -281,7 +281,7 @@ pub fn[Props, Model, Msg, R] Feature::to_layer(Self[Props, Unit], UiComp[Props, 
 pub struct FeatureMounter {
   // private fields
 }
-pub fn FeatureMounter::make((Dyn, (Dyn) -> Unit, RuntimeContext, String) -> ChildInstance) -> Self
+pub fn FeatureMounter::make((Dyn, (Dyn) -> Unit, RuntimeContext, String, String) -> ChildInstance) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FieldView[A] {

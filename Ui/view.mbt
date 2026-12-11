@@ -120,18 +120,24 @@ pub struct EventBinding[Msg] {
 ///|
 /// Type-erased child component mount descriptor stored inside a parent `VNode`.
 ///
-/// `mount_fn`'s final `String` argument is the *effective* key assigned by
-/// reconciliation: the declared `key`, plus a `#n` suffix when the same
+/// `mount_fn` receives two reconciliation-time `String` arguments:
+/// the *reconciling parent's* `instance_path` (the component instance whose
+/// render pass is dispatching this child — not the `ViewCtx` captured when
+/// the node was constructed, which for content-slot subtrees built by an
+/// outer component names the wrong parent) and the *effective* key assigned
+/// by reconciliation: the declared `key`, plus a `#n` suffix when the same
 /// (`comp_name`, `key`) pair repeats within one parent render pass (first
 /// occurrence unsuffixed, second `#2`, third `#3`, skipping suffixes already
 /// taken by an explicit key). Mount closures must build the child's
-/// `instance_path` from this effective key so duplicate siblings get
+/// `instance_path` as
+/// `parent_path + "/" + comp_name + "[" + effective_key + "]"` so content
+/// children nest under the reconciling host and duplicate siblings get
 /// distinct paths (and thus distinct `ViewCtx::id()`s).
 pub struct ChildMount[Msg] {
   comp_name : String
   key : String
   props_dyn : Dyn
-  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String) -> ChildInstance
+  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String, String) -> ChildInstance
   on_emit : (Dyn) -> Msg?
 }
 

@@ -6,7 +6,9 @@ priv struct BoundChildSpec[Msg] {
   item_key : String?
   instance_key : String
   props_dyn : Dyn
-  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String) -> ChildInstance
+  // Trailing args: reconciling parent path + bound segment (`~slot[key]`);
+  // the closure builds `parent_path + "/" + segment` as the instance path.
+  mount_fn : (Dyn, (Dyn) -> Unit, RuntimeContext, String, String) -> ChildInstance
   on_emit : (Dyn) -> Msg?
 }
 
@@ -147,9 +149,10 @@ pub fn[CProps, CModel, CMsg, R, PProps, PModel, PMsg] UiComp::bind_child(
     p_dyn : Dyn,
     _emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
-    path : String,
+    parent_path : String,
+    segment : String,
   ) -> ChildInstance {
-    mount_comp_instance(comp, p_dyn, None, rt, path)
+    mount_comp_instance(comp, p_dyn, None, rt, parent_path + "/" + segment)
   }
   {
     entry: {
@@ -193,9 +196,10 @@ pub fn[CProps, CModel, CMsg, R, PProps, PModel, PMsg] UiComp::bind_child_opt(
     p_dyn : Dyn,
     _emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
-    path : String,
+    parent_path : String,
+    segment : String,
   ) -> ChildInstance {
-    mount_comp_instance(comp, p_dyn, None, rt, path)
+    mount_comp_instance(comp, p_dyn, None, rt, parent_path + "/" + segment)
   }
   {
     entry: {
@@ -243,9 +247,10 @@ pub fn[CProps, CModel, CMsg, R, PProps, PModel, PMsg] UiComp::bind_child_many(
     p_dyn : Dyn,
     _emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
-    path : String,
+    parent_path : String,
+    segment : String,
   ) -> ChildInstance {
-    mount_comp_instance(comp, p_dyn, None, rt, path)
+    mount_comp_instance(comp, p_dyn, None, rt, parent_path + "/" + segment)
   }
   {
     entry: {
@@ -290,9 +295,10 @@ pub fn[CProps, CModel, CMsg, Ev, R, PProps, PModel, PMsg] UiEmitComp::bind_child
     p_dyn : Dyn,
     emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
-    path : String,
+    parent_path : String,
+    segment : String,
   ) -> ChildInstance {
-    mount_emit_instance(comp, p_dyn, emit_up, rt, path)
+    mount_emit_instance(comp, p_dyn, emit_up, rt, parent_path + "/" + segment)
   }
   let map_emit = fn(d : Dyn) -> PMsg? {
     match ev_slot.unpack(d) {
@@ -344,9 +350,10 @@ pub fn[CProps, CModel, CMsg, Ev, R, PProps, PModel, PMsg] UiEmitComp::bind_child
     p_dyn : Dyn,
     emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
-    path : String,
+    parent_path : String,
+    segment : String,
   ) -> ChildInstance {
-    mount_emit_instance(comp, p_dyn, emit_up, rt, path)
+    mount_emit_instance(comp, p_dyn, emit_up, rt, parent_path + "/" + segment)
   }
   let map_emit = fn(d : Dyn) -> PMsg? {
     match ev_slot.unpack(d) {
@@ -402,9 +409,10 @@ pub fn[CProps, CModel, CMsg, Ev, R, PProps, PModel, PMsg] UiEmitComp::bind_child
     p_dyn : Dyn,
     emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
-    path : String,
+    parent_path : String,
+    segment : String,
   ) -> ChildInstance {
-    mount_emit_instance(comp, p_dyn, emit_up, rt, path)
+    mount_emit_instance(comp, p_dyn, emit_up, rt, parent_path + "/" + segment)
   }
   {
     entry: {

@@ -3,13 +3,16 @@
 ///|
 /// Type-erased feature mount callback registered into `RuntimeContext` via `LayerEntry::FeatureHandler`.
 pub struct FeatureMounter {
-  priv mount : (Dyn, (Dyn) -> Unit, RuntimeContext, String) -> ChildInstance
+  priv mount : (Dyn, (Dyn) -> Unit, RuntimeContext, String, String) -> ChildInstance
 }
 
 ///|
 /// Construct a `FeatureMounter` wrapping a type-erased child mounting function.
+/// The two trailing `String`s are the reconciling parent's `instance_path`
+/// and the effective key (see `ChildMount::mount_fn`); the mounter builds
+/// the feature instance path from them.
 pub fn FeatureMounter::make(
-  mount : (Dyn, (Dyn) -> Unit, RuntimeContext, String) -> ChildInstance,
+  mount : (Dyn, (Dyn) -> Unit, RuntimeContext, String, String) -> ChildInstance,
 ) -> FeatureMounter {
   { mount, }
 }
@@ -51,7 +54,14 @@ pub fn[Props, Model, Msg, R] Feature::to_layer(
 ) -> Layer[R] {
   let feat_props_slot = self.props_slot
   let comp_props_slot = comp.props_slot
-  let mounter = FeatureMounter::make(fn(feat_props_dyn, _emit_up, rt, path) {
+  let mounter = FeatureMounter::make(fn(
+    feat_props_dyn,
+    _emit_up,
+    rt,
+    parent_path,
+    effective_key,
+  ) {
+    let path = parent_path + "/feature/" + self.name + "[" + effective_key + "]"
     let init_props = match feat_props_slot.unpack(feat_props_dyn) {
       Some(p) => p
       None => abort("Feature::to_layer props type mismatch for " + self.name)
@@ -68,7 +78,7 @@ pub fn[Props, Model, Msg, R] Feature::to_layer(
       update_props: fn(next_feat_props_dyn) {
         match feat_props_slot.unpack(next_feat_props_dyn) {
           Some(next_p) => (inner.update_props)(comp_props_slot.pack(next_p))
-          None => ()
+          None => false
         }
       },
       render_fn: inner.render_fn,
@@ -94,7 +104,14 @@ pub fn[Props, Model, Msg, Ev, R] Feature::to_emit_layer(
   let feat_ev_slot = self.ev_slot
   let comp_props_slot = comp.props_slot
   let comp_ev_slot = comp.ev_slot
-  let mounter = FeatureMounter::make(fn(feat_props_dyn, emit_up, rt, path) {
+  let mounter = FeatureMounter::make(fn(
+    feat_props_dyn,
+    emit_up,
+    rt,
+    parent_path,
+    effective_key,
+  ) {
+    let path = parent_path + "/feature/" + self.name + "[" + effective_key + "]"
     let init_props = match feat_props_slot.unpack(feat_props_dyn) {
       Some(p) => p
       None =>
@@ -127,7 +144,7 @@ pub fn[Props, Model, Msg, Ev, R] Feature::to_emit_layer(
       update_props: fn(next_feat_props_dyn) {
         match feat_props_slot.unpack(next_feat_props_dyn) {
           Some(next_p) => (inner.update_props)(comp_props_slot.pack(next_p))
-          None => ()
+          None => false
         }
       },
       render_fn: inner.render_fn,
@@ -149,7 +166,9 @@ fn make_fallback_instance(
 ) -> ChildInstance {
   {
     update_emit_fn: fn(_) { () },
-    update_props: fn(_) { () },
+    // No props type to mismatch: always "applied" so reconciliation
+    // never remount-loops on the fallback.
+    update_props: fn(_) { true },
     render_fn: render_fallback,
     park_fn: () => (),
     unpark_fn: () => (),
@@ -171,17 +190,19 @@ pub fn[Props, Msg, FProps, R] ViewCtx::feature(
   key~ : String = "",
   fallback? : () -> ViewNode[Msg, R],
 ) -> ViewNode[Msg, R] {
+  ignore(self)
   let feat_id = feat.id
   let feat_name = "feature/" + feat.name
   let mount_fn = fn(
     p_dyn : Dyn,
     emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
+    parent_path : String,
     effective_key : String,
   ) -> ChildInstance {
-    let path = self.instance_path + "/" + feat_name + "[" + effective_key + "]"
     match rt.feature_handlers.get(feat_id) {
-      Some(mounter) => (mounter.mount)(p_dyn, emit_up, rt, path)
+      Some(mounter) =>
+        (mounter.mount)(p_dyn, emit_up, rt, parent_path, effective_key)
       None =>
         make_fallback_instance(() => {
           match fallback {
@@ -214,6 +235,7 @@ pub fn[Props, Msg, FProps, FEv, R] ViewCtx::feature_on(
   key~ : String = "",
   fallback? : () -> ViewNode[Msg, R],
 ) -> ViewNode[Msg, R] {
+  ignore(self)
   let feat_id = feat.id
   let feat_name = "feature/" + feat.name
   let ev_slot = feat.ev_slot
@@ -221,11 +243,12 @@ pub fn[Props, Msg, FProps, FEv, R] ViewCtx::feature_on(
     p_dyn : Dyn,
     emit_up : (Dyn) -> Unit,
     rt : RuntimeContext,
+    parent_path : String,
     effective_key : String,
   ) -> ChildInstance {
-    let path = self.instance_path + "/" + feat_name + "[" + effective_key + "]"
     match rt.feature_handlers.get(feat_id) {
-      Some(mounter) => (mounter.mount)(p_dyn, emit_up, rt, path)
+      Some(mounter) =>
+        (mounter.mount)(p_dyn, emit_up, rt, parent_path, effective_key)
       None =>
         make_fallback_instance(() => {
           match fallback {

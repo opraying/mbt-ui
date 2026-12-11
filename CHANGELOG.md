@@ -4,6 +4,8 @@
 
 - **Breaking** (for the 0.6.0 formal release; 0.5.5 was a local-registry integration build only and is not republished for this entry):
   - `ChildMount::mount_fn` (and the feature mount callback behind `FeatureMounter`) gained a final `effective_key : String` parameter. Mount closures must build the child's `instance_path` from this effective key — not from the declared `key` — so duplicate siblings that reconciliation auto-suffixes (`#2`, `#3`, …) receive distinct instance paths and `ViewCtx::id()`s.
+  - `ChildMount::mount_fn` (and the feature/bound-child mount callbacks) now also receive the reconciling parent's `instance_path` at reconcile time, before the effective key. Mount closures must build the child's `instance_path` from that parent path — not from the `ViewCtx` captured when the node was constructed — so content-slot subtrees built by an outer component nest under the host component that actually reconciles them (e.g. `root/Dialog[]/Switch[]`) instead of colliding with same-named siblings at the outer scope.
+  - Child reconciliation now remounts on props unpack failure: when a different component definition (different props `SlotKey`) reconciles under the same comp_name+key (Child and bound-child paths), the stale instance is disposed and a fresh instance is mounted with the new props, instead of silently keeping the old props forever. `ChildInstance::update_props` accordingly returns `false` on unpack failure to signal the remount.
 
 ## 0.5.0 — 2026-12-03
 

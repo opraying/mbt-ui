@@ -229,7 +229,10 @@ pub fn[PProps, PModel, PMsg, R, HostProps, HostModel] ProviderEntry::make(
       )
       rt.current_shared = prev_shared
       let update_from_host = fn(hp : HostProps, hm : HostModel) {
-        (inst.update_props)(comp.props_slot.pack(props(hp, hm)))
+        // Packed with this comp's own slot, so unpack cannot fail here;
+        // a `false` (stale-instance signal) has no remount path on the
+        // provider route and is intentionally dropped.
+        ignore((inst.update_props)(comp.props_slot.pack(props(hp, hm))))
       }
       (inst, exposed_shared, update_from_host)
     },
