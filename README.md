@@ -4,6 +4,10 @@ A UI framework for MoonBit, on `native` and `js`. The core has no FFI. The brows
 
 Components, views, queries, and routers follow the same shape as `opraying/effect-ui`, without a JavaScript UI runtime. Reactivity comes from `opraying/reactive`. Native windows are `opraying/ui-native`.
 
+## Deprecated: `opraying/ui/UiKit`
+
+`opraying/ui/UiKit` (the HTML `kit_*` helpers: date input, overlays/lists, sortable group) is **frozen**: maintenance fixes only, no new functions. Components belong in `opraying/ui-kit`: declare them with `define_component` (`UiKitAuthoring`) and use them through the `UiKitComponents` facade. The package is removed once its last consumers have migrated (Component Authoring Spec §8 P3).
+
 ## Scripts
 
 `./scripts/ui-build.sh` is the entry point: `check` and `test`. `./scripts/ci.sh` is the full gate. `./scripts/new-app.sh` scaffolds an example. Commands and invariants are in `AGENTS.md`.

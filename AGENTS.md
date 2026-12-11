@@ -40,3 +40,7 @@ Pure-MoonBit UI framework (`opraying/ui`): zero-FFI `native+js` core kernel powe
 
 - **Write-if-changed**: Pure-MoonBit source tree (no codegen emitter); keep `moon info` and `moonfmt` idempotent so warm `moon check` stays incremental.
 - **Regression check**: After modifying build or packaging scripts, run `../../mbt-platforms/verify-script-ux.sh` and `../../mbt-platforms/bench-platforms.py --help`.
+
+## Frozen packages
+
+- `UiKit` is frozen (Component Authoring Spec §8 P3): maintenance only, no new public functions. New components go to `opraying/ui-kit` (`define_component`, `UiKitComponents` facade).
