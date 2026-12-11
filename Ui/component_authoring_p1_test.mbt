@@ -594,3 +594,67 @@ test "fresh-comp-per-render emitter with opt-in on the new comp only remounts an
   assert_eq(builds.val, 2)
   tree.dispose()
 }
+
+///|
+test "UiEmitComp ignores post-dispose dispatches and runs re-entrant dispatches FIFO" {
+  let fire_ref : Ref[((String) -> Unit)?] = { val: None, }
+  let updates : Array[String] = []
+  let emits : Array[String] = []
+  let fifo_child : @Ui.UiEmitComp[
+    Unit,
+    Array[String],
+    String,
+    String,
+    @Ui.NoEnv,
+  ] = @Ui.UiEmitComp::make(
+    "FifoEmitter",
+    init=fn(ctx) { ctx.set([]) },
+    update=fn(ctx, msg) {
+      updates.push(msg)
+      let next = ctx.model().copy()
+      next.push(msg)
+      if msg == "outer" {
+        match fire_ref.val {
+          Some(fire) => fire("inner")
+          None => ()
+        }
+      }
+      ctx.set(next).emit("ev:" + msg)
+    },
+    view=fn(h, st) { h.el("div").text_child(st.join(",")) },
+    subscriptions=fn(_m, _p) {
+      [
+        @Ui.SubItem::make_sync("external-fire", fn(dispatch) {
+          fire_ref.val = Some(dispatch)
+          fn() { () }
+        }),
+      ]
+    },
+  )
+  let parent : @Ui.UiComp[Unit, Unit, String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "EmitFifoParent",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, msg) {
+      emits.push(msg)
+      ctx.set(())
+    },
+    view=fn(h, _) { h.child_on(fifo_child, (), on_emit=fn(ev) { Some(ev) }) },
+  )
+  let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
+  ignore(tree.render())
+  // Re-entrant dispatch inside update must run FIFO: "outer" finishes before "inner".
+  match fire_ref.val {
+    Some(fire) => fire("outer")
+    None => fail("missing fire_ref")
+  }
+  assert_eq(updates, ["outer", "inner"])
+  assert_eq(emits, ["ev:outer", "ev:inner"])
+  // Stale callback invoked after dispose must not mutate or emit.
+  tree.dispose()
+  match fire_ref.val {
+    Some(fire) => fire("after-dispose")
+    None => ()
+  }
+  assert_eq(updates, ["outer", "inner"])
+  assert_eq(emits, ["ev:outer", "ev:inner"])
+}

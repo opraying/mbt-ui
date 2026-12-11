@@ -3209,7 +3209,8 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       (bentry.inst.sync_subs_fn)()
     }
   }
-  dispatch_ref.val = fn(msg) {
+  let child_disposed : Ref[Bool] = { val: false, }
+  dispatch_ref.val = make_queued_dispatcher(child_disposed, fn(msg) {
     rt.record(path, "msg", comp.name)
     dirty.val = true
     eval_comp_queries(
@@ -3256,7 +3257,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       fn(m) { (dispatch_ref.val)(m) },
       my_shared,
     )
-  }
+  })
   sync_bound()
   sync_queries()
   sync_subs()
@@ -3374,6 +3375,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       }
     },
     dispose_fn: () => {
+      child_disposed.val = true
       for _, stop in active_subs {
         stop()
       }

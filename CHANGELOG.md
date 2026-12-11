@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **0.5.9 local-registry integration build**: Fixed `mount_emit_instance` (`UiEmitComp`) to guard `dispatch` with `child_disposed` and `make_queued_dispatcher` (preventing post-dispose subscription/async updates and out-of-order re-entrant dispatches, matching `UiComp`), and aligned `opraying/reactive@0.1.6`.
 - **Breaking** (for the 0.6.0 formal release; 0.5.5 was a local-registry integration build only and is not republished for this entry):
   - `ChildMount::mount_fn` (and the feature mount callback behind `FeatureMounter`) gained a final `effective_key : String` parameter. Mount closures must build the child's `instance_path` from this effective key — not from the declared `key` — so duplicate siblings that reconciliation auto-suffixes (`#2`, `#3`, …) receive distinct instance paths and `ViewCtx::id()`s.
   - `ChildMount::mount_fn` (and the feature/bound-child mount callbacks) now also receive the reconciling parent's `instance_path` at reconcile time, before the effective key. Mount closures must build the child's `instance_path` from that parent path — not from the `ViewCtx` captured when the node was constructed — so content-slot subtrees built by an outer component nest under the host component that actually reconciles them (e.g. `root/Dialog[]/Switch[]`) instead of colliding with same-named siblings at the outer scope.
