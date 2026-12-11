@@ -1080,6 +1080,9 @@ fn QueryCacheState::invalidate_targets(
 }
 
 ///|
+const MAX_RUNTIME_LOG_ENTRIES : Int32 = 512
+
+///|
 /// Shared runtime context hosting the reactive `Graph`, service registry, SWR `QueryCache`,
 /// pending async tasks, router URL state, `SharedSlot` providers, `Feature` handlers,
 /// `QueryPersistence`, slow-phase profiler, and `MessageLog`.
@@ -1116,6 +1119,7 @@ pub struct RuntimeContext {
   priv mut slow_phase_threshold_ms : Int64
   priv mut on_slow_phase : ((PhaseTiming) -> Unit)?
   priv log : Array[MessageLogEntry]
+  priv mut log_head : Int32
 }
 
 ///|
@@ -1187,6 +1191,7 @@ pub fn RuntimeContext::new(
     slow_phase_threshold_ms: 16L,
     on_slow_phase: None,
     log: [],
+    log_head: 0,
   }
 }
 
@@ -1489,7 +1494,18 @@ pub fn RuntimeContext::log_count(self : RuntimeContext) -> Int32 {
 pub fn RuntimeContext::log_entries(
   self : RuntimeContext,
 ) -> Array[MessageLogEntry] {
-  self.log.copy()
+  let n = self.log.length()
+  if self.log_head == 0 || n == 0 {
+    return self.log.copy()
+  }
+  let out : Array[MessageLogEntry] = Array(capacity=n)
+  for i = self.log_head; i < n; i = i + 1 {
+    out.push(self.log[i])
+  }
+  for i = 0; i < self.log_head; i = i + 1 {
+    out.push(self.log[i])
+  }
+  out
 }
 
 ///|
@@ -1514,7 +1530,12 @@ fn RuntimeContext::record(
   detail : String,
 ) -> Unit {
   let entry : MessageLogEntry = { path, kind, detail, }
-  self.log.push(entry)
+  if self.log.length() < MAX_RUNTIME_LOG_ENTRIES {
+    self.log.push(entry)
+  } else {
+    self.log[self.log_head] = entry
+    self.log_head = (self.log_head + 1) % MAX_RUNTIME_LOG_ENTRIES
+  }
   if !self.lifecycle_listeners.is_empty() {
     let snap : Array[(MessageLogEntry) -> Unit] = []
     for _, cb in self.lifecycle_listeners {
@@ -2417,6 +2438,9 @@ fn[Msg] render_vnode_with_children(
     Text(s) => RText(s)
     DynText(g) => RDynText(g)
     Fragment(items) => {
+      if items.is_empty() {
+        return RFragment([])
+      }
       let out : Array[RenderedNode] = Array(capacity=items.length())
       for item in items {
         out.push(
@@ -2440,39 +2464,51 @@ fn[Msg] render_vnode_with_children(
     ) => {
       let bound_events : Array[
         (String, PreventDefault, (DomEventPayload) -> Unit),
-      ] = Array(capacity=events.length())
-      for ev in events {
-        let handler = ev.handler
-        let pd = ev.prevent_default
-        bound_events.push(
-          (
-            ev.event,
-            pd,
-            fn(payload) {
-              if pd == Always {
-                payload.mark_default_prevented()
-              }
-              match handler(payload) {
-                Some(m) => {
-                  if pd == WhenHandled {
-                    payload.mark_default_prevented()
-                  }
-                  dispatch(m)
+      ] = if events.is_empty() {
+        []
+      } else {
+        let out_ev : Array[(String, PreventDefault, (DomEventPayload) -> Unit)] = Array(
+          capacity=events.length(),
+        )
+        for ev in events {
+          let handler = ev.handler
+          let pd = ev.prevent_default
+          out_ev.push(
+            (
+              ev.event,
+              pd,
+              fn(payload) {
+                if pd == Always {
+                  payload.mark_default_prevented()
                 }
-                None => ()
-              }
-            },
-          ),
-        )
+                match handler(payload) {
+                  Some(m) => {
+                    if pd == WhenHandled {
+                      payload.mark_default_prevented()
+                    }
+                    dispatch(m)
+                  }
+                  None => ()
+                }
+              },
+            ),
+          )
+        }
+        out_ev
       }
-      let out_children : Array[RenderedNode] = Array(capacity=children.length())
-      for c in children {
-        out_children.push(
-          render_vnode_with_children(
-            rt, parent_path, c, dispatch, children_map, bound_map, seen_keys, shared_env,
-            cache,
-          ),
-        )
+      let out_children : Array[RenderedNode] = if children.is_empty() {
+        []
+      } else {
+        let arr : Array[RenderedNode] = Array(capacity=children.length())
+        for c in children {
+          arr.push(
+            render_vnode_with_children(
+              rt, parent_path, c, dispatch, children_map, bound_map, seen_keys, shared_env,
+              cache,
+            ),
+          )
+        }
+        arr
       }
       RElement(
         tag~,
@@ -2927,7 +2963,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
           last_query_rev.val == my_cache.rev => return cached
         _ => ()
       }
-      let t0 = @async.now()
+      let t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
       sync_bound()
       sync_queries()
       let vn = comp.run_view_internal(
@@ -2937,7 +2973,9 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
         my_shared,
         instance_path=path,
       )
-      reset_bound_placements(bound_map)
+      if !bound_map.is_empty() {
+        reset_bound_placements(bound_map)
+      }
       let seen : Map[String, Bool] = Map([])
       let rendered = render_vnode_with_children(
         rt,
@@ -2950,8 +2988,12 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
         my_shared,
         my_cache,
       )
-      prune_unseen_children(children_map, seen)
-      finalize_bound_placements(bound_map)
+      if !children_map.is_empty() {
+        prune_unseen_children(children_map, seen)
+      }
+      if !bound_map.is_empty() {
+        finalize_bound_placements(bound_map)
+      }
       dirty.val = false
       last_shared_rev.val = rt.shared_rev
       last_query_rev.val = my_cache.rev
@@ -3270,7 +3312,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
           last_query_rev.val == my_cache.rev => return cached
         _ => ()
       }
-      let t0 = @async.now()
+      let t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
       sync_bound()
       sync_queries()
       let h : ViewCtx[Props] = {
@@ -3281,7 +3323,9 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         shared_env: my_shared,
       }
       let vn = (comp.view_fn)(h, model_sig.peek())
-      reset_bound_placements(bound_map)
+      if !bound_map.is_empty() {
+        reset_bound_placements(bound_map)
+      }
       let seen : Map[String, Bool] = Map([])
       let rendered = render_vnode_with_children(
         rt,
@@ -3294,8 +3338,12 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         my_shared,
         my_cache,
       )
-      prune_unseen_children(children_map, seen)
-      finalize_bound_placements(bound_map)
+      if !children_map.is_empty() {
+        prune_unseen_children(children_map, seen)
+      }
+      if !bound_map.is_empty() {
+        finalize_bound_placements(bound_map)
+      }
       dirty.val = false
       last_shared_rev.val = rt.shared_rev
       last_query_rev.val = my_cache.rev
@@ -3418,7 +3466,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
     _ => None
   }
-  let init_t0 = @async.now()
+  let init_t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
   let (
     root_owner,
     (
@@ -3513,7 +3561,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   }
   let root_disposed : Ref[Bool] = { val: false, }
   dispatch_ref.val = make_queued_dispatcher(root_disposed, fn(msg) {
-    let upd_t0 = @async.now()
+    let upd_t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
     eval_comp_queries(
       rt,
       my_cache,
@@ -3563,7 +3611,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     my_shared,
   )
   let render_fn = () => {
-    let ren_t0 = @async.now()
+    let ren_t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
     sync_bound()
     sync_queries()
     let vn = comp.run_view_internal(
@@ -3573,7 +3621,9 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       my_shared,
       instance_path="root",
     )
-    reset_bound_placements(bound_map)
+    if !bound_map.is_empty() {
+      reset_bound_placements(bound_map)
+    }
     let seen : Map[String, Bool] = Map([])
     let rendered = render_vnode_with_children(
       rt,
@@ -3586,8 +3636,12 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       my_shared,
       my_cache,
     )
-    prune_unseen_children(children_map, seen)
-    finalize_bound_placements(bound_map)
+    if !children_map.is_empty() {
+      prune_unseen_children(children_map, seen)
+    }
+    if !bound_map.is_empty() {
+      finalize_bound_placements(bound_map)
+    }
     rt.report_phase("root", "render", ren_t0)
     rendered
   }
