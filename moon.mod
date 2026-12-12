@@ -29,5 +29,5 @@ description = "Pure-MoonBit UI framework: Signal-backed Fractal TEA, async comma
 
 import {
   "opraying/js@0.2.2",
-  "opraying/reactive@0.1.6",
+  "opraying/reactive@0.1.7",
 }
