@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.6.0] - 2026-12-12
+
+_Changes since `0945d9a1db6665e42e66af372134cb9401ddd948`_
+
+### Features
+
+- feat(ui): P1 component authoring fixes — duplicate-key suffix with instance_path propagation, on_emit reconciliation updates, ViewNode::forget_env (`a84b80e`)
+- feat(ui): add PropValue::Bytes and ViewBuilder::prop_bytes (0.5.4) (`487680f`)
+- feat: bound children, query persistence, router, markdown, and UiKit updates (v0.5.0) (`dc7d6b6`)
+
+### Bug Fixes
+
+- fix(ui): guard UiEmitComp dispatch with child_disposed FIFO queue and align reactive 0.1.6 (0.5.9) (`06a072e`)
+- fix(ui): bound RuntimeContext.log to 512-entry ring buffer and skip idle @async.now() (`1ddb734`)
+- fix(ui): probe accepts_props before refreshing child emit (B4) (`730ff8a`)
+- fix(ui): gate props-mismatch remount behind per-comp opt-in (B2) (`adabba7`)
+- fix(ui): build child instance_paths from reconciling parent; remount on props unpack failure (`18201ae`)
+- fix(Ui): serialize re-entrant dispatch via shared FIFO queue with disposed guards (`a55f52e`)
+
+### Performance & Refactors
+
+- perf(ui): cut per-frame allocations in virtualizer layout, SSR escaping, text_of, markdown and forms (`9a7c0cd`)
+- perf(Ui): decouple QueryPersistenceState and core/json via QueryStore hook (v0.5.2) (`3132fce`)
+
+### Other Changes
+
+- release(ui): 0.6.0 — O(N) render query sync, UiDom listener diffing, tasks off frozen UiKit (`c6e2bc8`)
+- docs: freeze opraying/ui/UiKit (Component Authoring Spec §8 P3) (`2c7d631`)
+- docs(ui): note ChildMount.remount_on_props_mismatch in Unreleased Breaking (`ec7225f`)
+- chore(ui): bump 0.5.8 for local-registry P1 integration (accumulate to 0.6.0) (`2f7b5a5`)
+- chore(ui): bump 0.5.7 for local-registry P1 integration (accumulate to 0.6.0) (`7186867`)
+- chore(ui): bump 0.5.6 for local-registry P1 integration (accumulate to 0.6.0) (`27f03c1`)
+- test(ui): cover bound/feature on_emit refresh, deferred mount emits, forget_env capability resolution; document '#' reserved keys (`88324e4`)
+- chore(ui): bump 0.5.5 for local-registry P1 integration (accumulate to 0.6.0) (`ac94462`)
+- ci: check version() against moon.mod (`e84d5b3`)
+- build: check-fmt.sh covers moon.pkg/moon.mod (objc2 version) (`c166219`)
+- chore(deps): reactive 0.1.3; Ui::version() back in sync (v0.5.3) (`6aec33a`)
+- chore: bump opraying/js and opraying/reactive to latest local versions (`4cb9098`)
+- docs: replace README example with a short UI component (`70541eb`)
+- docs: unify AGENTS.md to standard mbt-* template (`3cf6346`)
+- docs: rewrite the README around scripts, design, and an example (`90be178`)
+
 ## 0.6.0 — 2026-12-11
 
 - **Performance**:
@@ -88,3 +130,4 @@
     - `UiDom` (`js`, over `opraying/js@0.2.0`): `mount_in_element`, `mount_by_id`, `hydrate_by_id`, `hydrate_or_mount_by_id` (zero-refetch SSR hydration), DOM events, `ElemRef` focus/blur, and History `popstate` router.
   - Ported flagship `examples/tasks` reference app (`native+js`, SSR + hydration + full `TestHost` flow).
   - Unified `scripts/ui-build.sh`, `scripts/ci.sh`, `scripts/pack-sdk.sh`, `scripts/test-sdk-consumer.sh`, `scripts/check-tree.sh`, `scripts/check-fmt.sh`, `scripts/new-app.sh`, and `scripts/api-snapshot.sh`.
+
