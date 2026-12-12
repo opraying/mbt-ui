@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1] - 2026-12-12
+
+_Changes since `6b501824f7611a2f53be43de893d7ace9bfde2d6`_
+
+### Bug Fixes
+
+- fix(package): ship only packages and standard docs (#2) (`259ef84`)
+
 ## [0.6.0] - 2026-12-12
 
 _Changes since `0945d9a1db6665e42e66af372134cb9401ddd948`_
@@ -130,4 +138,5 @@ _Changes since `0945d9a1db6665e42e66af372134cb9401ddd948`_
     - `UiDom` (`js`, over `opraying/js@0.2.0`): `mount_in_element`, `mount_by_id`, `hydrate_by_id`, `hydrate_or_mount_by_id` (zero-refetch SSR hydration), DOM events, `ElemRef` focus/blur, and History `popstate` router.
   - Ported flagship `examples/tasks` reference app (`native+js`, SSR + hydration + full `TestHost` flow).
   - Unified `scripts/ui-build.sh`, `scripts/ci.sh`, `scripts/pack-sdk.sh`, `scripts/test-sdk-consumer.sh`, `scripts/check-tree.sh`, `scripts/check-fmt.sh`, `scripts/new-app.sh`, and `scripts/api-snapshot.sh`.
+
 
