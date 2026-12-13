@@ -1032,6 +1032,7 @@ pub(all) struct SettledNav {
 pub enum SubKind[Msg] {
   SyncSub(((Msg) -> Unit) -> () -> Unit)
   AsyncSub(async ((Msg) -> Unit) -> Unit)
+  ServiceSub(Int32, Dyn, (Dyn) -> Msg?)
   RouterSub((String) -> Msg?)
   RouterBlockedSub((BlockedAttempt) -> Msg?)
   RouterSettledSub((SettledNav) -> Msg)
@@ -1123,6 +1124,13 @@ pub fn[A, B, R] SubItem::map(
   let mapped : SubKind[B] = match self.kind {
     SyncSub(sub) => SyncSub(fn(emit) { sub(fn(a) { emit(f(a)) }) })
     AsyncSub(run) => AsyncSub(emit => run(fn(a) { emit(f(a)) }))
+    ServiceSub(id, args, decode) =>
+      ServiceSub(id, args, fn(raw) {
+        match decode(raw) {
+          Some(a) => Some(f(a))
+          None => None
+        }
+      })
     RouterSub(on_url) =>
       RouterSub(fn(url) {
         match on_url(url) {
@@ -1142,4 +1150,84 @@ pub fn[A, B, R] SubItem::map(
     RouterUnsettledSub => RouterUnsettledSub
   }
   { key: self.key, kind: mapped, phantom: self.phantom, }
+}
+
+///|
+/// Decoupled Subscription Service declaration for Layer-injected event streams
+/// (`subscribe` inside components, `to_layer` at the window/app composition root).
+pub struct SubService[Args, A, R] {
+  priv id : Int32
+  priv key : String
+  priv args_slot : SlotKey[Args]
+  priv event_slot : SlotKey[A]
+  priv phantom : R?
+}
+
+///|
+/// Declare a typed `SubService[Args, A, R]`.
+pub fn[Args, A, R] SubService::make(key : String) -> SubService[Args, A, R] {
+  {
+    id: alloc_id(),
+    key,
+    args_slot: SlotKey::new(),
+    event_slot: SlotKey::new(),
+    phantom: None,
+  }
+}
+
+///|
+/// Return the unique numeric identifier of this `SubService`.
+pub fn[Args, A, R] SubService::id(self : SubService[Args, A, R]) -> Int32 {
+  let _ = self.phantom
+  self.id
+}
+
+///|
+/// Return the descriptive key name of this `SubService`.
+pub fn[Args, A, R] SubService::key(self : SubService[Args, A, R]) -> String {
+  self.key
+}
+
+///|
+/// Declare a keyed subscription consuming `self` inside a component's
+/// `subscriptions` callback.
+pub fn[Args, A, R, Msg] SubService::subscribe(
+  self : SubService[Args, A, R],
+  args : Args,
+  on_event : (A) -> Msg,
+  key? : String,
+) -> SubItem[Msg, R] {
+  let event_slot = self.event_slot
+  let sub_key = match key {
+    Some(k) => k
+    None => self.key
+  }
+  {
+    key: sub_key,
+    kind: ServiceSub(self.id, self.args_slot.pack(args), fn(raw) {
+      match event_slot.unpack(raw) {
+        Some(ev) => Some(on_event(ev))
+        None => None
+      }
+    }),
+    phantom: None,
+  }
+}
+
+///|
+/// Provide a concrete stream implementation for `self` inside a `Layer[R]`.
+pub fn[Args, A, R] SubService::to_layer(
+  self : SubService[Args, A, R],
+  start : (Args, (A) -> Unit) -> () -> Unit,
+) -> Layer[R] {
+  let args_slot = self.args_slot
+  let event_slot = self.event_slot
+  Layer::single(
+    SubHandler(self.id, fn(raw_args, emit) {
+      match args_slot.unpack(raw_args) {
+        Some(args) => start(args, fn(ev) { emit(event_slot.pack(ev)) })
+        None => fn() { () }
+      }
+    }),
+  )
 }

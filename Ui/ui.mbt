@@ -56,6 +56,7 @@ pub(all) enum LayerEntry {
   CmdHandler(Int32, HandlerRunner)
   QueryHandler(Int32, HandlerRunner)
   FeatureHandler(Int32, FeatureMounter)
+  SubHandler(Int32, (Dyn, (Dyn) -> Unit) -> () -> Unit)
   QueryPersistenceLayer(QueryStore, QueryPersistenceConfig)
   ScopedQueryCache
 }

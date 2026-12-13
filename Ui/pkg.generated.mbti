@@ -379,6 +379,7 @@ pub(all) enum LayerEntry {
   CmdHandler(Int32, HandlerRunner)
   QueryHandler(Int32, HandlerRunner)
   FeatureHandler(Int32, FeatureMounter)
+  SubHandler(Int32, (Dyn, (Dyn) -> Unit) -> () -> Unit)
   QueryPersistenceLayer(QueryStore, QueryPersistenceConfig)
   ScopedQueryCache
 }
@@ -681,11 +682,21 @@ pub fn[Msg, R] SubItem::router(String, (String) -> Msg?) -> Self[Msg, R]
 pub enum SubKind[Msg] {
   SyncSub(((Msg) -> Unit) -> () -> Unit)
   AsyncSub(async ((Msg) -> Unit) -> Unit)
+  ServiceSub(Int32, Dyn, (Dyn) -> Msg?)
   RouterSub((String) -> Msg?)
   RouterBlockedSub((BlockedAttempt) -> Msg?)
   RouterSettledSub((SettledNav) -> Msg)
   RouterUnsettledSub
 }
+
+pub struct SubService[Args, A, R] {
+  // private fields
+}
+pub fn[Args, A, R] SubService::id(Self[Args, A, R]) -> Int32
+pub fn[Args, A, R] SubService::key(Self[Args, A, R]) -> String
+pub fn[Args, A, R] SubService::make(String) -> Self[Args, A, R]
+pub fn[Args, A, R, Msg] SubService::subscribe(Self[Args, A, R], Args, (A) -> Msg, key? : String) -> SubItem[Msg, R]
+pub fn[Args, A, R] SubService::to_layer(Self[Args, A, R], (Args, (A) -> Unit) -> () -> Unit) -> Layer[R]
 
 pub struct TypedRoutes[R] {
   // private fields

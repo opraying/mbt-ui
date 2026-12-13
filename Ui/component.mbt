@@ -1091,6 +1091,7 @@ pub struct RuntimeContext {
   priv cmd_handlers : Map[Int32, HandlerRunner]
   priv query_handlers : Map[Int32, HandlerRunner]
   priv feature_handlers : Map[Int32, FeatureMounter]
+  priv sub_handlers : Map[Int32, (Dyn, (Dyn) -> Unit) -> () -> Unit]
   priv mut persistence : QueryPersistenceOps?
   priv root_cache : QueryCacheState
   priv mut current_cache : QueryCacheState
@@ -1157,6 +1158,7 @@ pub fn RuntimeContext::new(
     cmd_handlers: Map([]),
     query_handlers: Map([]),
     feature_handlers: Map([]),
+    sub_handlers: Map([]),
     persistence: None,
     root_cache,
     current_cache: root_cache,
@@ -1215,6 +1217,7 @@ fn RuntimeContext::register_entries_scoped(
       CmdHandler(id, runner) => self.cmd_handlers[id] = runner
       QueryHandler(id, runner) => self.query_handlers[id] = runner
       FeatureHandler(id, mounter) => self.feature_handlers[id] = mounter
+      SubHandler(id, starter) => self.sub_handlers[id] = starter
       QueryPersistenceLayer(store, config) =>
         self.set_persistence(store, config)
       ScopedQueryCache => wants_scoped_cache = true
@@ -2077,6 +2080,19 @@ fn[Msg, R] reconcile_subs(
           })
           active[sub.key] = () => cancelled.val = true
         }
+        ServiceSub(svc_id, raw_args, decode) =>
+          match rt.sub_handlers.get(svc_id) {
+            Some(start) => {
+              let unsub = start(raw_args, fn(raw_ev) {
+                match decode(raw_ev) {
+                  Some(m) => dispatch(m)
+                  None => ()
+                }
+              })
+              active[sub.key] = unsub
+            }
+            None => ()
+          }
         RouterSub(on_url) => {
           let rid = alloc_id()
           rt.router_listeners[rid] = fn(url) {
