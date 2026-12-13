@@ -1083,15 +1083,52 @@ fn QueryCacheState::invalidate_targets(
 const MAX_RUNTIME_LOG_ENTRIES : Int32 = 512
 
 ///|
+priv struct ServiceScope {
+  cmd_handlers : Map[Int32, HandlerRunner]
+  query_handlers : Map[Int32, HandlerRunner]
+  feature_handlers : Map[Int32, FeatureMounter]
+  sub_handlers : Map[Int32, (Dyn, (Dyn) -> Unit) -> () -> Unit]
+}
+
+///|
+fn ServiceScope::new() -> ServiceScope {
+  {
+    cmd_handlers: Map([]),
+    query_handlers: Map([]),
+    feature_handlers: Map([]),
+    sub_handlers: Map([]),
+  }
+}
+
+///|
+fn ServiceScope::clone(self : ServiceScope) -> ServiceScope {
+  let cmd_handlers : Map[Int32, HandlerRunner] = Map([])
+  for k, v in self.cmd_handlers {
+    cmd_handlers[k] = v
+  }
+  let query_handlers : Map[Int32, HandlerRunner] = Map([])
+  for k, v in self.query_handlers {
+    query_handlers[k] = v
+  }
+  let feature_handlers : Map[Int32, FeatureMounter] = Map([])
+  for k, v in self.feature_handlers {
+    feature_handlers[k] = v
+  }
+  let sub_handlers : Map[Int32, (Dyn, (Dyn) -> Unit) -> () -> Unit] = Map([])
+  for k, v in self.sub_handlers {
+    sub_handlers[k] = v
+  }
+  { cmd_handlers, query_handlers, feature_handlers, sub_handlers, }
+}
+
+///|
 /// Shared runtime context hosting the reactive `Graph`, service registry, SWR `QueryCache`,
 /// pending async tasks, router URL state, `SharedSlot` providers, `Feature` handlers,
 /// `QueryPersistence`, slow-phase profiler, and `MessageLog`.
 pub struct RuntimeContext {
   priv graph : Graph
-  priv cmd_handlers : Map[Int32, HandlerRunner]
-  priv query_handlers : Map[Int32, HandlerRunner]
-  priv feature_handlers : Map[Int32, FeatureMounter]
-  priv sub_handlers : Map[Int32, (Dyn, (Dyn) -> Unit) -> () -> Unit]
+  priv root_services : ServiceScope
+  priv mut current_services : ServiceScope
   priv mut persistence : QueryPersistenceOps?
   priv root_cache : QueryCacheState
   priv mut current_cache : QueryCacheState
@@ -1153,12 +1190,11 @@ pub fn RuntimeContext::new(
     _ => ()
   }
   let root_cache = QueryCacheState::new()
+  let root_services = ServiceScope::new()
   {
     graph: Graph::new(),
-    cmd_handlers: Map([]),
-    query_handlers: Map([]),
-    feature_handlers: Map([]),
-    sub_handlers: Map([]),
+    root_services,
+    current_services: root_services,
     persistence: None,
     root_cache,
     current_cache: root_cache,
@@ -1203,27 +1239,42 @@ pub fn RuntimeContext::register_entries(
   self : RuntimeContext,
   entries : ArrayView[LayerEntry],
 ) -> Unit {
-  ignore(self.register_entries_scoped(entries))
+  for e in entries {
+    match e {
+      CmdHandler(id, runner) => self.root_services.cmd_handlers[id] = runner
+      QueryHandler(id, runner) => self.root_services.query_handlers[id] = runner
+      FeatureHandler(id, mounter) =>
+        self.root_services.feature_handlers[id] = mounter
+      SubHandler(id, starter) => self.root_services.sub_handlers[id] = starter
+      QueryPersistenceLayer(store, config) =>
+        self.set_persistence(store, config)
+      ScopedQueryCache => ()
+    }
+  }
 }
 
 ///|
-fn RuntimeContext::register_entries_scoped(
+fn RuntimeContext::scope_layers(
   self : RuntimeContext,
   entries : ArrayView[LayerEntry],
-) -> Bool {
+) -> (ServiceScope, Bool) {
+  if entries.is_empty() {
+    return (self.current_services, false)
+  }
+  let scoped = self.current_services.clone()
   let mut wants_scoped_cache = false
   for e in entries {
     match e {
-      CmdHandler(id, runner) => self.cmd_handlers[id] = runner
-      QueryHandler(id, runner) => self.query_handlers[id] = runner
-      FeatureHandler(id, mounter) => self.feature_handlers[id] = mounter
-      SubHandler(id, starter) => self.sub_handlers[id] = starter
+      CmdHandler(id, runner) => scoped.cmd_handlers[id] = runner
+      QueryHandler(id, runner) => scoped.query_handlers[id] = runner
+      FeatureHandler(id, mounter) => scoped.feature_handlers[id] = mounter
+      SubHandler(id, starter) => scoped.sub_handlers[id] = starter
       QueryPersistenceLayer(store, config) =>
         self.set_persistence(store, config)
       ScopedQueryCache => wants_scoped_cache = true
     }
   }
-  wants_scoped_cache
+  (scoped, wants_scoped_cache)
 }
 
 ///|
@@ -1608,6 +1659,7 @@ pub fn RuntimeContext::export_state_json_with_models(
 ///|
 fn[Props, Model] eval_comp_queries(
   rt : RuntimeContext,
+  services : ServiceScope,
   cache : QueryCacheState,
   queries : ArrayView[CompQuery[Props, Model]],
   props : Props,
@@ -1692,7 +1744,7 @@ fn[Props, Model] eval_comp_queries(
             Some(e) => Some(e.result_dyn)
             None => None
           }
-          match rt.query_handlers.get(q.query_id) {
+          match services.query_handlers.get(q.query_id) {
             Some(Sync(run_sync)) => {
               let outcome = run_sync(args_dyn)
               let now = @async.now()
@@ -1886,6 +1938,7 @@ fn[Props, Model] eval_comp_queries(
 ///|
 fn[Msg, R] run_issued_cmds(
   rt : RuntimeContext,
+  services : ServiceScope,
   cache : QueryCacheState,
   path : String,
   cmds : ArrayView[IssuedCmd[Msg, R]],
@@ -1967,7 +2020,7 @@ fn[Msg, R] run_issued_cmds(
             }
           }
         }
-        match rt.cmd_handlers.get(service_id) {
+        match services.cmd_handlers.get(service_id) {
           Some(Sync(run_sync)) => finish(run_sync(args_dyn))
           Some(Async(run_async)) => {
             let run_key = path + ":" + group_key
@@ -2044,6 +2097,7 @@ fn[Msg, R] run_issued_cmds(
 ///|
 fn[Msg, R] reconcile_subs(
   rt : RuntimeContext,
+  services : ServiceScope,
   active : Map[String, () -> Unit],
   desired : ArrayView[SubItem[Msg, R]],
   dispatch : (Msg) -> Unit,
@@ -2081,7 +2135,7 @@ fn[Msg, R] reconcile_subs(
           active[sub.key] = () => cancelled.val = true
         }
         ServiceSub(svc_id, raw_args, decode) =>
-          match rt.sub_handlers.get(svc_id) {
+          match services.sub_handlers.get(svc_id) {
             Some(start) => {
               let unsub = start(raw_args, fn(raw_ev) {
                 match decode(raw_ev) {
@@ -2288,14 +2342,17 @@ fn[Props, Model, Msg, R] sync_bound_children(
   bound_map : Map[String, BoundLiveEntry],
   shared_env : Map[Int32, SharedProviderEntry],
   cache : QueryCacheState,
+  services : ServiceScope,
 ) -> Unit {
   if decls.is_empty() && bound_map.is_empty() {
     return
   }
   let prev_shared = rt.current_shared
   let prev_cache = rt.current_cache
+  let prev_services = rt.current_services
   rt.current_shared = shared_env
   rt.current_cache = cache
+  rt.current_services = services
   let desired : Map[String, Bool] = Map([])
   // Buffer emissions triggered synchronously during child `init` until `bound_map[lkey]` is stored,
   // preventing re-entrant double-mounts when a bound child emits during init (#11276).
@@ -2410,6 +2467,7 @@ fn[Props, Model, Msg, R] sync_bound_children(
   }
   rt.current_shared = prev_shared
   rt.current_cache = prev_cache
+  rt.current_services = prev_services
   mounting.val = false
   for msg in deferred_msgs {
     dispatch(msg)
@@ -2448,6 +2506,7 @@ fn[Msg] render_vnode_with_children(
   seen_keys : Map[String, Bool],
   shared_env : Map[Int32, SharedProviderEntry],
   cache : QueryCacheState,
+  services : ServiceScope,
 ) -> RenderedNode {
   match node {
     Empty => REmpty
@@ -2462,7 +2521,7 @@ fn[Msg] render_vnode_with_children(
         out.push(
           render_vnode_with_children(
             rt, parent_path, item, dispatch, children_map, bound_map, seen_keys,
-            shared_env, cache,
+            shared_env, cache, services,
           ),
         )
       }
@@ -2520,7 +2579,7 @@ fn[Msg] render_vnode_with_children(
           arr.push(
             render_vnode_with_children(
               rt, parent_path, c, dispatch, children_map, bound_map, seen_keys, shared_env,
-              cache,
+              cache, services,
             ),
           )
         }
@@ -2546,8 +2605,10 @@ fn[Msg] render_vnode_with_children(
       seen_keys[ckey] = true
       let prev_shared = rt.current_shared
       let prev_cache = rt.current_cache
+      let prev_services = rt.current_services
       rt.current_shared = shared_env
       rt.current_cache = cache
+      rt.current_services = services
       let inst = match children_map.get(ckey) {
         Some(existing) => {
           // Probe FIRST (see `child_reconcile_action`): only an instance
@@ -2604,6 +2665,7 @@ fn[Msg] render_vnode_with_children(
       let out = (inst.render_fn)()
       rt.current_shared = prev_shared
       rt.current_cache = prev_cache
+      rt.current_services = prev_services
       out
     }
     BoundPlace(slot_name~, item_key~, fallback~) => {
@@ -2617,11 +2679,14 @@ fn[Msg] render_vnode_with_children(
           }
           let prev_shared = rt.current_shared
           let prev_cache = rt.current_cache
+          let prev_services = rt.current_services
           rt.current_shared = shared_env
           rt.current_cache = cache
+          rt.current_services = services
           let out = (entry.inst.render_fn)()
           rt.current_shared = prev_shared
           rt.current_cache = prev_cache
+          rt.current_services = prev_services
           out
         }
         None =>
@@ -2629,7 +2694,7 @@ fn[Msg] render_vnode_with_children(
             Some(fb) =>
               render_vnode_with_children(
                 rt, parent_path, fb, dispatch, children_map, bound_map, seen_keys,
-                shared_env, cache,
+                shared_env, cache, services,
               )
             None => REmpty
           }
@@ -2688,6 +2753,7 @@ fn[Props, Model, R] mount_hosted_providers(
   host_props : Props,
   host_model : Model,
   cache : QueryCacheState,
+  services : ServiceScope,
 ) -> (
   Map[Int32, SharedProviderEntry],
   Array[ChildInstance],
@@ -2703,7 +2769,9 @@ fn[Props, Model, R] mount_hosted_providers(
     return (env, instances, updaters)
   }
   let prev_cache = rt.current_cache
+  let prev_services = rt.current_services
   rt.current_cache = cache
+  rt.current_services = services
   for p in providers {
     let (inst, next_env, updater) = (p.mount_provider)(
       host_props, host_model, rt, host_path, env,
@@ -2713,6 +2781,7 @@ fn[Props, Model, R] mount_hosted_providers(
     updaters.push(updater)
   }
   rt.current_cache = prev_cache
+  rt.current_services = prev_services
   (env, instances, updaters)
 }
 
@@ -2768,7 +2837,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
   rt : RuntimeContext,
   path : String,
 ) -> (ChildInstance, Map[Int32, SharedProviderEntry]) {
-  let owns_cache = rt.register_entries_scoped(comp.layers)
+  let (my_services, owns_cache) = rt.scope_layers(comp.layers)
   let my_cache = if owns_cache {
     QueryCacheState::new()
   } else {
@@ -2819,6 +2888,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       init_props,
       init_model,
       my_cache,
+      my_services,
     )
     let (my_shared, share_syncs) = init_shared_providers(
       rt,
@@ -2842,6 +2912,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       bound_map,
       my_shared,
       my_cache,
+      my_services,
     )
   }
   let sync_queries = () => {
@@ -2850,6 +2921,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     }
     eval_comp_queries(
       rt,
+      my_services,
       my_cache,
       comp.queries,
       props_ref.val,
@@ -2870,6 +2942,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     }
     eval_comp_queries(
       rt,
+      my_services,
       my_cache,
       comp.queries,
       props_ref.val,
@@ -2889,11 +2962,13 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     }
     match comp.subs_fn {
       Some(sf) =>
-        reconcile_subs(rt, active_subs, sf(model_sig.peek(), props_ref.val), fn(
-          m,
-        ) {
-          (dispatch_ref.val)(m)
-        })
+        reconcile_subs(
+          rt,
+          my_services,
+          active_subs,
+          sf(model_sig.peek(), props_ref.val),
+          fn(m) { (dispatch_ref.val)(m) },
+        )
       None => ()
     }
     for _, child in children_map {
@@ -2913,6 +2988,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     synced_after_props.val = false
     eval_comp_queries(
       rt,
+      my_services,
       my_cache,
       comp.queries,
       props_ref.val,
@@ -2939,6 +3015,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     rt.mark_dirty()
     run_issued_cmds(
       rt,
+      my_services,
       my_cache,
       path,
       cmds,
@@ -2951,6 +3028,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
   sync_subs()
   run_issued_cmds(
     rt,
+    my_services,
     my_cache,
     path,
     init_cmds,
@@ -3036,6 +3114,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
         seen,
         my_shared,
         my_cache,
+        my_services,
       )
       if !children_map.is_empty() {
         prune_unseen_children(children_map, seen)
@@ -3150,7 +3229,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   rt : RuntimeContext,
   path : String,
 ) -> ChildInstance {
-  let owns_cache = rt.register_entries_scoped(comp.layers)
+  let (my_services, owns_cache) = rt.scope_layers(comp.layers)
   let my_cache = if owns_cache {
     QueryCacheState::new()
   } else {
@@ -3222,11 +3301,13 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       bound_map,
       my_shared,
       my_cache,
+      my_services,
     )
   }
   let sync_queries = () => {
     eval_comp_queries(
       rt,
+      my_services,
       my_cache,
       comp.queries,
       props_ref.val,
@@ -3244,6 +3325,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   let sync_self_queries = () => {
     eval_comp_queries(
       rt,
+      my_services,
       my_cache,
       comp.queries,
       props_ref.val,
@@ -3260,11 +3342,13 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   let sync_subs = () => {
     match comp.subs_fn {
       Some(sf) =>
-        reconcile_subs(rt, active_subs, sf(model_sig.peek(), props_ref.val), fn(
-          m,
-        ) {
-          (dispatch_ref.val)(m)
-        })
+        reconcile_subs(
+          rt,
+          my_services,
+          active_subs,
+          sf(model_sig.peek(), props_ref.val),
+          fn(m) { (dispatch_ref.val)(m) },
+        )
       None => ()
     }
     for _, child in children_map {
@@ -3284,6 +3368,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     synced_after_props.val = false
     eval_comp_queries(
       rt,
+      my_services,
       my_cache,
       comp.queries,
       props_ref.val,
@@ -3320,6 +3405,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     rt.mark_dirty()
     run_issued_cmds(
       rt,
+      my_services,
       my_cache,
       path,
       step.cmds,
@@ -3335,6 +3421,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   }
   run_issued_cmds(
     rt,
+    my_services,
     my_cache,
     path,
     init_cmds,
@@ -3417,6 +3504,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         seen,
         my_shared,
         my_cache,
+        my_services,
       )
       if !children_map.is_empty() {
         prune_unseen_children(children_map, seen)
@@ -3534,7 +3622,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   props : Props,
   rt : RuntimeContext,
 ) -> MountedTree[Model, Msg] {
-  let owns_cache = rt.register_entries_scoped(comp.layers)
+  let (my_services, owns_cache) = rt.scope_layers(comp.layers)
   let my_cache = if owns_cache { QueryCacheState::new() } else { rt.root_cache }
   let props_ref : Ref[Props] = Ref(props)
   let queries_map : Map[String, Dyn] = Map([])
@@ -3574,6 +3662,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       props,
       init_model,
       my_cache,
+      my_services,
     )
     let (my_shared, share_syncs) = init_shared_providers(
       rt,
@@ -3598,6 +3687,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       bound_map,
       my_shared,
       my_cache,
+      my_services,
     )
   }
   let sync_queries = () => {
@@ -3606,6 +3696,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     }
     eval_comp_queries(
       rt,
+      my_services,
       my_cache,
       comp.queries,
       props_ref.val,
@@ -3626,6 +3717,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     }
     eval_comp_queries(
       rt,
+      my_services,
       my_cache,
       comp.queries,
       props_ref.val,
@@ -3645,11 +3737,13 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     }
     match comp.subs_fn {
       Some(sf) =>
-        reconcile_subs(rt, active_subs, sf(model_sig.peek(), props_ref.val), fn(
-          m,
-        ) {
-          (dispatch_ref.val)(m)
-        })
+        reconcile_subs(
+          rt,
+          my_services,
+          active_subs,
+          sf(model_sig.peek(), props_ref.val),
+          fn(m) { (dispatch_ref.val)(m) },
+        )
       None => ()
     }
     for _, child in children_map {
@@ -3664,6 +3758,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     let upd_t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
     eval_comp_queries(
       rt,
+      my_services,
       my_cache,
       comp.queries,
       props_ref.val,
@@ -3692,6 +3787,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     rt.mark_dirty()
     run_issued_cmds(
       rt,
+      my_services,
       my_cache,
       "root",
       cmds,
@@ -3704,6 +3800,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   sync_subs()
   run_issued_cmds(
     rt,
+    my_services,
     my_cache,
     "root",
     init_cmds,
@@ -3735,6 +3832,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       seen,
       my_shared,
       my_cache,
+      my_services,
     )
     if !children_map.is_empty() {
       prune_unseen_children(children_map, seen)

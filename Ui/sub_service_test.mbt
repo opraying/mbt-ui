@@ -67,3 +67,119 @@ test "SubService injects isolated per-instance stream layers and disposes cleanl
   assert_eq(teardowns.val, 2)
   assert_true(emit2.val is None)
 }
+
+///|
+test "SubService and CmdService layers provided on sibling subtrees inside one RuntimeContext stay isolated" {
+  let _witness : CounterCap = { tag: 1, }
+  assert_eq(_witness.tag, 1)
+  let stream_svc : @Ui.SubService[String, Int32, @Ui.Provided[CounterCap]] = @Ui.SubService::make(
+    "cap/sibling_sub",
+  )
+  let cmd_svc : @Ui.CmdService[String, String, Error, @Ui.Provided[CounterCap]] = @Ui.CmdService::make(
+    "cap/sibling_cmd",
+  )
+  let log_a : Array[String] = []
+  let log_b : Array[String] = []
+  let subs_a : Map[String, (Int32) -> Unit] = Map([])
+  let subs_b : Map[String, (Int32) -> Unit] = Map([])
+  let cmds_a : Array[String] = []
+  let cmds_b : Array[String] = []
+
+  let pane_comp : @Ui.UiComp[
+    Array[String],
+    String,
+    Result[String, Result[String, Int32]],
+    @Ui.Provided[CounterCap],
+  ] = @Ui.UiComp::make(
+    "SiblingPane",
+    init=fn(ctx) { ctx.set("ch1") },
+    update=fn(ctx, msg) {
+      match msg {
+        Ok(next_ch) => {
+          ctx.props().push("set:" + next_ch)
+          ctx
+          .set(next_ch)
+          .run_one(
+            cmd_svc.issue_match(
+              next_ch,
+              on_success=fn(s) { Err(Ok("cmd:" + s)) },
+              on_failure=fn(_) { Err(Ok("err")) },
+            ),
+          )
+        }
+        Err(Ok(done)) => {
+          ctx.props().push(done)
+          ctx.set(ctx.model())
+        }
+        Err(Err(n)) => {
+          ctx.props().push("ev:\{n}")
+          ctx.set(ctx.model())
+        }
+      }
+    },
+    subscriptions=fn(ch, _p) {
+      [stream_svc.subscribe(ch, fn(n) { Err(Err(n)) }, key=ch)]
+    },
+    view=fn(h, ch) { h.el("button").on_click(Ok("ch2")).text_child(ch) },
+  )
+
+  let pane_a = pane_comp.provide(
+    @Ui.Layer::merge(
+      stream_svc.to_layer(fn(ch, emit) {
+        cmds_a.push("sub:" + ch)
+        subs_a[ch] = emit
+        fn() { subs_a.remove(ch) }
+      }),
+      cmd_svc.to_layer_sync(arg => {
+        cmds_a.push("cmd:" + arg)
+        "A:" + arg
+      }),
+    ),
+  )
+  let pane_b = pane_comp.provide(
+    @Ui.Layer::merge(
+      stream_svc.to_layer(fn(ch, emit) {
+        cmds_b.push("sub:" + ch)
+        subs_b[ch] = emit
+        fn() { subs_b.remove(ch) }
+      }),
+      cmd_svc.to_layer_sync(arg => {
+        cmds_b.push("cmd:" + arg)
+        "B:" + arg
+      }),
+    ),
+  )
+
+  let root_comp : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
+    "SiblingRoot",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, _msg) { ctx.set(()) },
+    view=fn(h, _m) {
+      @Ui.ViewNode::fragment([
+        h.child(pane_a, log_a, key="a"),
+        h.child(pane_b, log_b, key="b"),
+      ])
+    },
+  )
+
+  let rt = @Ui.RuntimeContext::new()
+  let tree = @Ui.MountedTree::mount(root_comp, (), rt)
+  let rendered = tree.render()
+  assert_eq(cmds_a, ["sub:ch1"])
+  assert_eq(cmds_b, ["sub:ch1"])
+  // Trigger update on pane_a after pane_b has already mounted on the same RuntimeContext!
+  // pane_a re-subscribes to "ch2" and runs CmdService on its own layer (A), never B.
+  match rendered {
+    RFragment([RElement(events=evs_a, ..), _]) =>
+      (evs_a[0].2)(@Ui.DomEventPayload::make())
+    _ => fail("expected fragment with two pane elements")
+  }
+  assert_eq(cmds_a, ["sub:ch1", "sub:ch2", "cmd:ch2"])
+  assert_eq(cmds_b, ["sub:ch1"])
+  assert_true(subs_a.get("ch1") is None)
+  subs_a.get("ch2").unwrap()(42)
+  subs_b.get("ch1").unwrap()(99)
+  assert_eq(log_a, ["set:ch2", "cmd:A:ch2", "ev:42"])
+  assert_eq(log_b, ["ev:99"])
+  tree.dispose()
+}
