@@ -183,3 +183,109 @@ test "SubService and CmdService layers provided on sibling subtrees inside one R
   assert_eq(log_b, ["ev:99"])
   tree.dispose()
 }
+
+///|
+test "ServiceScope parent chain inherits post-mount register_entries and isolates QueryPersistenceLayer" {
+  let cmd_late : @Ui.CmdService[String, String, Failure, @Ui.NoEnv] = @Ui.CmdService::make(
+    "lateCmd",
+  )
+  let q_key : @Ui.QueryKey[String, String, Failure] = @Ui.QueryKey::make(
+    "item",
+    value_codec=@Ui.Codec::json(),
+    persist=true,
+  )
+  let q_slot = q_key.slot("item", fn(p : String, _m : String) { Some(p) })
+  let dummy_cmd : @Ui.CmdService[Unit, Unit, Failure, @Ui.NoEnv] = @Ui.CmdService::make(
+    "dummyScope",
+  )
+  let store_a = @Ui.QueryStore::memory()
+  let store_b = @Ui.QueryStore::memory()
+
+  let ran : Array[String] = []
+  let child : @Ui.UiComp[String, String, String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "ScopedQueryChild",
+    init=fn(ctx) { ctx.set("init") },
+    update=fn(ctx, msg) {
+      if msg == "late" {
+        ctx.run_one(
+          cmd_late.issue_match("hi", on_success=fn(v) { "late:" + v }, on_failure=fn(
+            _e,
+          ) {
+            "err"
+          }),
+        )
+      } else {
+        ctx.set(msg)
+      }
+    },
+    queries=[q_slot.decl()],
+    view=fn(h, m) {
+      let qres = match q_slot.read(h).view() {
+        Success(v) => v
+        _ => "?"
+      }
+      @Ui.ViewBuilder::make("text")
+      .prop_str("val", "\{m}:\{qres}")
+      .on_click("late")
+      .to_node()
+    },
+  )
+  let root : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
+    "RootHost",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, _m) { ctx.set(()) },
+    view=fn(h, _) {
+      @Ui.ViewBuilder::make("box").children([
+        h.child(
+          child.provide(
+            @Ui.QueryPersistence::to_layer(
+              store_a,
+              @Ui.QueryPersistenceConfig::make(prefix="qa"),
+            ).merge(@Ui.Layer::single(ScopedQueryCache)),
+          ),
+          "ka",
+          key="a",
+        ),
+        h.child(
+          child.provide(
+            @Ui.QueryPersistence::to_layer(
+              store_b,
+              @Ui.QueryPersistenceConfig::make(prefix="qb"),
+            ).merge(@Ui.Layer::single(ScopedQueryCache)),
+          ),
+          "kb",
+          key="b",
+        ),
+      ])
+    },
+  ).provide(dummy_cmd.to_layer_sync(fn(_) { () }))
+
+  let rt = @Ui.RuntimeContext::new()
+  // Mount root BEFORE late registration of cmd_late & q_key!
+  let tree = @Ui.MountedTree::mount(root, (), rt)
+  rt.register_entries(
+    cmd_late
+    .to_layer_sync(fn(s) {
+      ran.push(s)
+      s + "!"
+    })
+    .merge(q_key.to_layer_sync(fn(arg) { "val:" + arg }))
+    .entries(),
+  )
+  let rendered = tree.render()
+  match rendered {
+    RElement(children=[RElement(events=evs_a, ..), _], ..) =>
+      (evs_a[0].2)(@Ui.DomEventPayload::make())
+    _ => fail("expected box element with two children")
+  }
+  assert_eq(ran, ["hi"])
+  rt.flush_persisted_queries()
+  let dump = fn(s : @Ui.QueryStore) -> String {
+    s.keys().map(fn(k) { s.get(k).unwrap_or("") }).join("|")
+  }
+  assert_true(dump(store_a).contains("val:ka"))
+  assert_false(dump(store_a).contains("val:kb"))
+  assert_true(dump(store_b).contains("val:kb"))
+  assert_false(dump(store_b).contains("val:ka"))
+  tree.dispose()
+}

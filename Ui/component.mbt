@@ -1084,41 +1084,90 @@ const MAX_RUNTIME_LOG_ENTRIES : Int32 = 512
 
 ///|
 priv struct ServiceScope {
+  parent : ServiceScope?
   cmd_handlers : Map[Int32, HandlerRunner]
   query_handlers : Map[Int32, HandlerRunner]
   feature_handlers : Map[Int32, FeatureMounter]
   sub_handlers : Map[Int32, (Dyn, (Dyn) -> Unit) -> () -> Unit]
+  mut persistence : QueryPersistenceOps?
 }
 
 ///|
-fn ServiceScope::new() -> ServiceScope {
+fn ServiceScope::new(parent? : ServiceScope) -> ServiceScope {
   {
+    parent,
     cmd_handlers: Map([]),
     query_handlers: Map([]),
     feature_handlers: Map([]),
     sub_handlers: Map([]),
+    persistence: None,
   }
 }
 
 ///|
-fn ServiceScope::clone(self : ServiceScope) -> ServiceScope {
-  let cmd_handlers : Map[Int32, HandlerRunner] = Map([])
-  for k, v in self.cmd_handlers {
-    cmd_handlers[k] = v
+fn ServiceScope::get_cmd(self : ServiceScope, id : Int32) -> HandlerRunner? {
+  let mut cur : ServiceScope? = Some(self)
+  while cur is Some(scope) {
+    if scope.cmd_handlers.get(id) is Some(h) {
+      return Some(h)
+    }
+    cur = scope.parent
   }
-  let query_handlers : Map[Int32, HandlerRunner] = Map([])
-  for k, v in self.query_handlers {
-    query_handlers[k] = v
+  None
+}
+
+///|
+fn ServiceScope::get_query(self : ServiceScope, id : Int32) -> HandlerRunner? {
+  let mut cur : ServiceScope? = Some(self)
+  while cur is Some(scope) {
+    if scope.query_handlers.get(id) is Some(h) {
+      return Some(h)
+    }
+    cur = scope.parent
   }
-  let feature_handlers : Map[Int32, FeatureMounter] = Map([])
-  for k, v in self.feature_handlers {
-    feature_handlers[k] = v
+  None
+}
+
+///|
+fn ServiceScope::get_feature(
+  self : ServiceScope,
+  id : Int32,
+) -> FeatureMounter? {
+  let mut cur : ServiceScope? = Some(self)
+  while cur is Some(scope) {
+    if scope.feature_handlers.get(id) is Some(h) {
+      return Some(h)
+    }
+    cur = scope.parent
   }
-  let sub_handlers : Map[Int32, (Dyn, (Dyn) -> Unit) -> () -> Unit] = Map([])
-  for k, v in self.sub_handlers {
-    sub_handlers[k] = v
+  None
+}
+
+///|
+fn ServiceScope::get_sub(
+  self : ServiceScope,
+  id : Int32,
+) -> ((Dyn, (Dyn) -> Unit) -> () -> Unit)? {
+  let mut cur : ServiceScope? = Some(self)
+  while cur is Some(scope) {
+    if scope.sub_handlers.get(id) is Some(h) {
+      return Some(h)
+    }
+    cur = scope.parent
   }
-  { cmd_handlers, query_handlers, feature_handlers, sub_handlers, }
+  None
+}
+
+///|
+fn ServiceScope::get_persistence(self : ServiceScope) -> QueryPersistenceOps? {
+  let mut cur : ServiceScope? = Some(self)
+  while cur is Some(scope) {
+    if scope.persistence is Some(p) {
+      return Some(p)
+    }
+    cur = scope.parent
+  }
+  None
 }
 
 ///|
@@ -1129,7 +1178,7 @@ pub struct RuntimeContext {
   priv graph : Graph
   priv root_services : ServiceScope
   priv mut current_services : ServiceScope
-  priv mut persistence : QueryPersistenceOps?
+  priv persistences : Array[QueryPersistenceOps]
   priv root_cache : QueryCacheState
   priv mut current_cache : QueryCacheState
   priv hydrated_queries : Map[String, Json]
@@ -1195,7 +1244,7 @@ pub fn RuntimeContext::new(
     graph: Graph::new(),
     root_services,
     current_services: root_services,
-    persistence: None,
+    persistences: [],
     root_cache,
     current_cache: root_cache,
     hydrated_queries,
@@ -1261,7 +1310,7 @@ fn RuntimeContext::scope_layers(
   if entries.is_empty() {
     return (self.current_services, false)
   }
-  let scoped = self.current_services.clone()
+  let scoped = ServiceScope::new(parent=self.current_services)
   let mut wants_scoped_cache = false
   for e in entries {
     match e {
@@ -1269,8 +1318,11 @@ fn RuntimeContext::scope_layers(
       QueryHandler(id, runner) => scoped.query_handlers[id] = runner
       FeatureHandler(id, mounter) => scoped.feature_handlers[id] = mounter
       SubHandler(id, starter) => scoped.sub_handlers[id] = starter
-      QueryPersistenceLayer(store, config) =>
-        self.set_persistence(store, config)
+      QueryPersistenceLayer(store, config) => {
+        let ops = (store.load_persistence)(store, config)
+        scoped.persistence = Some(ops)
+        self.persistences.push(ops)
+      }
       ScopedQueryCache => wants_scoped_cache = true
     }
   }
@@ -1284,15 +1336,16 @@ pub fn RuntimeContext::set_persistence(
   store : QueryStore,
   config : QueryPersistenceConfig,
 ) -> Unit {
-  self.persistence = Some((store.load_persistence)(store, config))
+  let ops = (store.load_persistence)(store, config)
+  self.root_services.persistence = Some(ops)
+  self.persistences.push(ops)
 }
 
 ///|
 /// Flush any batched dirty persisted query writes immediately to the backing `QueryStore` (`#11212`).
 pub fn RuntimeContext::flush_persisted_queries(self : RuntimeContext) -> Unit {
-  match self.persistence {
-    Some(ps) => (ps.flush)()
-    None => ()
+  for ps in self.persistences {
+    (ps.flush)()
   }
 }
 
@@ -1704,8 +1757,9 @@ fn[Props, Model] eval_comp_queries(
           }
         }
         // Check QueryPersistence next when not hydrated: restore persisted Success as stale!
+        let active_persistence = services.get_persistence()
         if !cache.entries.contains(cache_key) && q.persist {
-          match (rt.persistence, q.decode_value) {
+          match (active_persistence, q.decode_value) {
             (Some(ps), Some(dec)) =>
               match (ps.restore_json)(q.query_name, args_str) {
                 Some((pj, ts)) =>
@@ -1744,7 +1798,7 @@ fn[Props, Model] eval_comp_queries(
             Some(e) => Some(e.result_dyn)
             None => None
           }
-          match services.query_handlers.get(q.query_id) {
+          match services.get_query(q.query_id) {
             Some(Sync(run_sync)) => {
               let outcome = run_sync(args_dyn)
               let now = @async.now()
@@ -1755,7 +1809,7 @@ fn[Props, Model] eval_comp_queries(
                     None => None
                   }
                   if q.persist {
-                    match (rt.persistence, j) {
+                    match (active_persistence, j) {
                       (Some(ps), Some(val_json)) =>
                         (ps.save_success)(
                           q.query_name,
@@ -1801,7 +1855,7 @@ fn[Props, Model] eval_comp_queries(
                       None => None
                     }
                     if q.persist {
-                      match (rt.persistence, j) {
+                      match (active_persistence, j) {
                         (Some(ps), Some(val_json)) =>
                           (ps.save_success)(
                             q.query_name,
@@ -1866,7 +1920,7 @@ fn[Props, Model] eval_comp_queries(
                       None => None
                     }
                     if q.persist {
-                      match (rt.persistence, j) {
+                      match (active_persistence, j) {
                         (Some(ps), Some(val_json)) =>
                           (ps.save_success)(
                             q.query_name,
@@ -2020,7 +2074,7 @@ fn[Msg, R] run_issued_cmds(
             }
           }
         }
-        match services.cmd_handlers.get(service_id) {
+        match services.get_cmd(service_id) {
           Some(Sync(run_sync)) => finish(run_sync(args_dyn))
           Some(Async(run_async)) => {
             let run_key = path + ":" + group_key
@@ -2135,7 +2189,7 @@ fn[Msg, R] reconcile_subs(
           active[sub.key] = () => cancelled.val = true
         }
         ServiceSub(svc_id, raw_args, decode) =>
-          match services.sub_handlers.get(svc_id) {
+          match services.get_sub(svc_id) {
             Some(start) => {
               let unsub = start(raw_args, fn(raw_ev) {
                 match decode(raw_ev) {

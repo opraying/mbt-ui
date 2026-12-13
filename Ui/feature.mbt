@@ -233,7 +233,7 @@ pub fn[Props, Msg, FProps, R] ViewCtx::feature(
     parent_path : String,
     effective_key : String,
   ) -> ChildInstance {
-    match rt.current_services.feature_handlers.get(feat_id) {
+    match rt.current_services.get_feature(feat_id) {
       Some(mounter) =>
         (mounter.mount)(p_dyn, emit_up, rt, parent_path, effective_key)
       None =>
@@ -285,7 +285,7 @@ pub fn[Props, Msg, FProps, FEv, R] ViewCtx::feature_on(
     parent_path : String,
     effective_key : String,
   ) -> ChildInstance {
-    match rt.current_services.feature_handlers.get(feat_id) {
+    match rt.current_services.get_feature(feat_id) {
       Some(mounter) =>
         (mounter.mount)(p_dyn, emit_up, rt, parent_path, effective_key)
       None =>
