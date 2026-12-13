@@ -1,24 +1,31 @@
 # opraying/ui
 
-A UI framework for MoonBit, on `native` and `js`. The core has no FFI. The browser host is a separate `js` package that calls `opraying/js`.
+Pure-MoonBit UI framework (`native+js` zero-FFI core + `js` Web DOM host over `opraying/js`). Components follow signal-backed Fractal TEA powered by `opraying/reactive`, with async commands, SWR queries, typed routing, HTML SSR, headless testing, and time-travel debugging.
 
-Components, views, queries, and routers follow the same shape as `opraying/effect-ui`, without a JavaScript UI runtime. Reactivity comes from `opraying/reactive`. Native windows are `opraying/ui-native`.
+- **Supported targets**: `native+js` (`UiDom` is `js`-only)
 
-## Deprecated: `opraying/ui/UiKit`
+## Packages
 
-`opraying/ui/UiKit` (the HTML `kit_*` helpers: date input, overlays/lists, sortable group) is **frozen**: maintenance fixes only, no new functions. Components belong in `opraying/ui-kit`: declare them with `define_component` (`UiKitAuthoring`) and use them through the `UiKitComponents` facade. The package is removed once its last consumers have migrated (Component Authoring Spec §8 P3).
+| Package | Target | Role |
+| --- | --- | --- |
+| `opraying/ui/Ui` | `native+js` | Core zero-FFI kernel: `UiComp`, `UiEmitComp`, `ViewNode`, `ViewBuilder`, `CmdDef`, `BoundQuery`, `TypedRoutes`, `FormFieldDef`, `Virtualizer`, reactive re-exports |
+| `opraying/ui/UiHtml` | `native+js` | HTML5/SVG builders, `component`, CommonMark renderer (`markdown_to_view`), streaming/sync SSR (`render_to_html`, `render_to_html_sync`) |
+| `opraying/ui/UiTesting` | `native+js` | Headless test drivers (`mount_test_root`, `play_open`, `story_open`, `Locator`) |
+| `opraying/ui/UiDevTools` | `native+js` | Time-travel `Inspector` and JSON diffing (`diff_json`) |
+| `opraying/ui/UiDom` | `js` | Browser DOM host (`mount_by_id`, `hydrate_by_id`, `hydrate_or_mount_by_id`, `mount_in_element`) over `opraying/js` |
+| `opraying/ui/UiKit` | `native+js` | **Deprecated / frozen** HTML `kit_*` helpers; migrate new components to `opraying/ui-kit/UiKitComponents` |
 
-## Scripts
+## Usage
 
-`./scripts/ui-build.sh` is the entry point: `check` and `test`. `./scripts/ci.sh` is the full gate. `./scripts/new-app.sh` scaffolds an example. Commands and invariants are in `AGENTS.md`.
+Add to `moon.mod`:
 
-## Design
+```json
+"import": {
+  "opraying/ui": "0.6.1"
+}
+```
 
-A view is data. A component updates a model and returns the next view. Signals from `opraying/reactive` patch a mounted node in place, so a text change does not rebuild the tree. The headless kit draws no pixels. A host, DOM or native, interprets the view.
-
-## Example
-
-A component holds a model and returns a view. This fragment is the shape of the HTML tests; it renders without a browser:
+Render a component without a browser (`Ui` + `UiHtml`):
 
 ```moonbit
 struct Counter {
@@ -29,20 +36,26 @@ fn hello() -> @Ui.UiComp[Unit, Counter, Unit, @Ui.NoEnv] {
   @UiHtml.component(
     "Counter",
     init=fn(ctx) { ctx.set({ count: 0 }) },
-    update=fn(ctx, _) { ctx.set(ctx.model()) },
-    view=fn(h, m) { @UiHtml.button(h).text_child("\{m.count}") },
+    update=fn(ctx, _) { ctx.set({ count: ctx.model().count + 1 }) },
+    view=fn(h, m) { @UiHtml.button(h).on_click(()).text_child("\{m.count}") },
   )
 }
 
 let html = @UiHtml.render_to_html_sync(hello(), ()).html()
 ```
 
-`examples/tasks` is a task list with server rendering and a client. That example is the one to read for routes, views, and hydration.
+Mount or hydrate in a browser (`UiDom`, `js` target):
 
-## Packages
+```moonbit
+let root = @UiDom.hydrate_or_mount_by_id(doc, "app", hello(), ())
+```
 
-`Ui` is the kernel: views, commands, queries, router, and virtualizer. `UiHtml` is HTML and markdown. `UiKit` is the headless widgets. `UiTesting` and `UiDevTools` run without a browser. `UiDom` mounts into a document and is `js` only.
+## Runtime Caveats
 
-## License
+- Core packages (`Ui`, `UiHtml`, `UiTesting`, `UiDevTools`) contain zero FFI and must stay decoupled from browser globals.
+- `UiDom` only compiles for `--target js`.
+- `opraying/ui/UiKit` is frozen for maintenance only; use `opraying/ui-kit` (`UiKitComponents` / `UiKitAuthoring`) for new components.
 
-Apache-2.0. Copyright the opraying contributors.
+## Changelog & License
+
+See [CHANGELOG.md](CHANGELOG.md) and [LICENSE](LICENSE) (Apache-2.0).
