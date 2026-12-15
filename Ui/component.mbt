@@ -2730,14 +2730,16 @@ fn effective_child_key(
   comp_name : String,
   key : String,
   seen_keys : Map[String, Bool],
-) -> String {
+) -> (String, String) {
   let mut eff_key = key
+  let mut ckey = comp_name + "[" + eff_key + "]"
   let mut n = 1
-  while seen_keys.contains(comp_name + "[" + eff_key + "]") {
+  while seen_keys.contains(ckey) {
     n += 1
     eff_key = key + "#" + n.to_string()
+    ckey = comp_name + "[" + eff_key + "]"
   }
-  eff_key
+  (eff_key, ckey)
 }
 
 ///|
@@ -2952,16 +2954,45 @@ fn finalize_bound_placements(bound_map : Map[String, BoundLiveEntry]) -> Unit {
 }
 
 ///|
+let empty_rendered_dyn_attrs : Array[(String, () -> String)] = []
+
+///|
+let empty_rendered_props : Array[(String, PropValue)] = []
+
+///|
+let empty_bound_events : Array[
+  (String, PreventDefault, (DomEventPayload) -> Unit),
+] = []
+
+///|
+let empty_rendered_children : Array[RenderedNode] = []
+
+///|
+let empty_rfragment : RenderedNode = RFragment(empty_rendered_children)
+
+///|
+fn ensure_seen_keys(r : Ref[Map[String, Bool]?]) -> Map[String, Bool] {
+  match r.val {
+    Some(m) => m
+    None => {
+      let m : Map[String, Bool] = Map([])
+      r.val = Some(m)
+      m
+    }
+  }
+}
+
+///|
 fn make_comment_marker_node(text : String) -> RenderedNode {
   RElement(
     tag="!--",
     key=None,
     ref_name=None,
     attrs=[("data", text)],
-    dyn_attrs=[],
-    props=[],
-    events=[],
-    children=[],
+    dyn_attrs=empty_rendered_dyn_attrs,
+    props=empty_rendered_props,
+    events=empty_bound_events,
+    children=empty_rendered_children,
   )
 }
 
@@ -2977,7 +3008,7 @@ fn[Msg] render_vnode_with_children(
   dispatch : (Msg) -> Unit,
   children_map : Map[String, ChildInstance],
   bound_map : Map[String, BoundLiveEntry],
-  seen_keys : Map[String, Bool],
+  seen_keys : Ref[Map[String, Bool]?],
   shared_env : Map[Int32, SharedProviderEntry],
   cache : QueryCacheState,
   services : ServiceScope,
@@ -2988,7 +3019,7 @@ fn[Msg] render_vnode_with_children(
     DynText(g) => RDynText(g)
     Fragment(items) => {
       if items.is_empty() {
-        return RFragment([])
+        return empty_rfragment
       }
       let out : Array[RenderedNode] = Array(capacity=items.length())
       for item in items {
@@ -3014,7 +3045,7 @@ fn[Msg] render_vnode_with_children(
       let bound_events : Array[
         (String, PreventDefault, (DomEventPayload) -> Unit),
       ] = if events.is_empty() {
-        []
+        empty_bound_events
       } else {
         let out_ev : Array[(String, PreventDefault, (DomEventPayload) -> Unit)] = Array(
           capacity=events.length(),
@@ -3046,7 +3077,7 @@ fn[Msg] render_vnode_with_children(
         out_ev
       }
       let out_children : Array[RenderedNode] = if children.is_empty() {
-        []
+        empty_rendered_children
       } else {
         let arr : Array[RenderedNode] = Array(capacity=children.length())
         for c in children {
@@ -3074,9 +3105,9 @@ fn[Msg] render_vnode_with_children(
       // Positional de-duplication: repeated (comp_name, key) within this
       // parent pass get `#n`-suffixed effective keys (see
       // `effective_child_key`), propagated into `instance_path` via mount_fn.
-      let eff_key = effective_child_key(cm.comp_name, cm.key, seen_keys)
-      let ckey = cm.comp_name + "[" + eff_key + "]"
-      seen_keys[ckey] = true
+      let sk = ensure_seen_keys(seen_keys)
+      let (eff_key, ckey) = effective_child_key(cm.comp_name, cm.key, sk)
+      sk[ckey] = true
       let prev_shared = rt.current_shared
       let prev_cache = rt.current_cache
       let prev_services = rt.current_services
@@ -3175,9 +3206,9 @@ fn[Msg] render_vnode_with_children(
       }
     }
     ClientOnly(key~, fallback~, child~) => {
-      let eff_key = effective_child_key("~client_only", key, seen_keys)
-      let ckey = "~client_only[" + eff_key + "]"
-      seen_keys[ckey] = true
+      let sk = ensure_seen_keys(seen_keys)
+      let (_, ckey) = effective_child_key("~client_only", key, sk)
+      sk[ckey] = true
       let dpath = parent_path + "/" + ckey
       if rt.is_server_flag {
         rt.record_deferred_path(dpath)
@@ -3213,20 +3244,40 @@ fn[Msg] render_vnode_with_children(
 ///|
 fn prune_unseen_children(
   children_map : Map[String, ChildInstance],
-  seen_keys : Map[String, Bool],
+  seen_keys_ref : Ref[Map[String, Bool]?],
 ) -> Unit {
-  let dropped : Array[String] = []
-  for k, _ in children_map {
-    if !seen_keys.contains(k) {
-      dropped.push(k)
-    }
+  if children_map.is_empty() {
+    return
   }
-  for k in dropped {
-    match children_map.get(k) {
-      Some(inst) => (inst.dispose_fn)()
-      None => ()
+  match seen_keys_ref.val {
+    None => {
+      for _, inst in children_map {
+        (inst.dispose_fn)()
+      }
+      children_map.clear()
     }
-    children_map.remove(k)
+    Some(seen_keys) => {
+      let mut dropped : Array[String]? = None
+      for k, _ in children_map {
+        if !seen_keys.contains(k) {
+          match dropped {
+            Some(arr) => arr.push(k)
+            None => dropped = Some([k])
+          }
+        }
+      }
+      match dropped {
+        Some(arr) =>
+          for k in arr {
+            match children_map.get(k) {
+              Some(inst) => (inst.dispose_fn)()
+              None => ()
+            }
+            children_map.remove(k)
+          }
+        None => ()
+      }
+    }
   }
 }
 
@@ -3613,7 +3664,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       if !bound_map.is_empty() {
         reset_bound_placements(bound_map)
       }
-      let seen : Map[String, Bool] = Map([])
+      let seen : Ref[Map[String, Bool]?] = { val: None }
       let rendered = render_vnode_with_children(
         rt,
         path,
@@ -4038,7 +4089,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       if !bound_map.is_empty() {
         reset_bound_placements(bound_map)
       }
-      let seen : Map[String, Bool] = Map([])
+      let seen : Ref[Map[String, Bool]?] = { val: None }
       let rendered = render_vnode_with_children(
         rt,
         path,
@@ -4402,7 +4453,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     if !bound_map.is_empty() {
       reset_bound_placements(bound_map)
     }
-    let seen : Map[String, Bool] = Map([])
+    let seen : Ref[Map[String, Bool]?] = { val: None }
     let rendered = render_vnode_with_children(
       rt,
       root_path,
