@@ -48,6 +48,8 @@ pub fn escape_html_text(String) -> String
 
 pub fn escape_script_json(String) -> String
 
+pub fn extract_headings(MarkdownDocument, min_level? : Int32, max_level? : Int32) -> Array[MarkdownHeading]
+
 pub fn[Props, Msg, R] fieldset(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[N, Msg, R] focus(@Ui.ElemRef[N], (Bool) -> Msg, prevent_scroll? : Bool) -> @Ui.IssuedCmd[Msg, R]
@@ -80,7 +82,9 @@ pub fn[Props, Msg, R] li(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] main_el(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
-pub fn[Msg, R] markdown_document_to_view(MarkdownDocument, class_name? : String) -> @Ui.ViewNode[Msg, R]
+pub fn[Msg, R] markdown_document_to_view(MarkdownDocument, class_name? : String, include_heading_ids? : Bool) -> @Ui.ViewNode[Msg, R]
+
+pub fn markdown_inlines_plain_text(Array[MarkdownInline]) -> String
 
 pub fn markdown_is_allowed_url(String) -> Bool
 
@@ -97,6 +101,8 @@ pub fn[Props, Msg, R] option(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 pub fn[Props, Msg, R] output(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] p(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
+
+pub fn parse_code_fence_info(String) -> CodeFenceInfo
 
 pub fn parse_hydration_state(String) -> @json.Json raise @json.ParseError
 
@@ -128,6 +134,8 @@ pub fn[Props, Msg, R] section(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] select(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
+pub fn slugify_heading(String) -> String
+
 pub fn[Props, Msg, R] span(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] summary(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
@@ -154,6 +162,21 @@ pub fn[Props, Msg, R] ul(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 // Types and methods
 #derive(Eq, @debug.Debug)
+pub(all) struct CodeFenceInfo {
+  lang : String
+  mode : CodeFenceMode
+  raw_info : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CodeFenceMode {
+  Plain
+  Check
+  NoCheck
+  Test
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct LenientParsed {
   document : MarkdownDocument
   problems : Array[MarkdownProblem]
@@ -166,12 +189,20 @@ pub(all) enum MarkdownBlock {
   CodeBlock(lang~ : String, code~ : String)
   Blockquote(Array[MarkdownBlock])
   List(ordered~ : Bool, items~ : Array[MarkdownListItem])
+  Table(headers~ : Array[Array[MarkdownInline]], alignments~ : Array[MarkdownTableAlign], rows~ : Array[Array[Array[MarkdownInline]]])
   ThematicBreak
 }
 
 #derive(Eq, @debug.Debug)
 pub(all) struct MarkdownDocument {
   blocks : Array[MarkdownBlock]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MarkdownHeading {
+  id : String
+  text : String
+  level : Int32
 }
 
 #derive(Eq, @debug.Debug)
@@ -194,6 +225,14 @@ pub(all) struct MarkdownListItem {
 pub(all) struct MarkdownProblem {
   line : Int32
   message : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MarkdownTableAlign {
+  AlignNone
+  AlignLeft
+  AlignCenter
+  AlignRight
 }
 
 pub struct MarkdownWithFrontmatter {

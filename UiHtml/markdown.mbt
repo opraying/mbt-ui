@@ -38,6 +38,44 @@ pub(all) struct MarkdownListItem {
 }
 
 ///|
+/// Column alignment for a GFM pipe table (`AlignNone`, `AlignLeft`, `AlignCenter`, `AlignRight`).
+#derive(Eq, Debug)
+pub(all) enum MarkdownTableAlign {
+  AlignNone
+  AlignLeft
+  AlignCenter
+  AlignRight
+}
+
+///|
+/// Execution mode parsed from a fenced code block info string (`.mbt.md` literate support).
+#derive(Eq, Debug)
+pub(all) enum CodeFenceMode {
+  Plain
+  Check
+  NoCheck
+  Test
+}
+
+///|
+/// Structured metadata parsed from a fenced code block opening info string (e.g. ```` ```mbt check ````).
+#derive(Eq, Debug)
+pub(all) struct CodeFenceInfo {
+  lang : String
+  mode : CodeFenceMode
+  raw_info : String
+}
+
+///|
+/// Extracted heading metadata used for TOC generation and `#id` anchor validation.
+#derive(Eq, Debug)
+pub(all) struct MarkdownHeading {
+  id : String
+  text : String
+  level : Int32
+}
+
+///|
 /// Block AST node produced by `parse_markdown_lenient`.
 #derive(Eq, Debug)
 pub(all) enum MarkdownBlock {
@@ -46,6 +84,11 @@ pub(all) enum MarkdownBlock {
   CodeBlock(lang~ : String, code~ : String)
   Blockquote(Array[MarkdownBlock])
   List(ordered~ : Bool, items~ : Array[MarkdownListItem])
+  Table(
+    headers~ : Array[Array[MarkdownInline]],
+    alignments~ : Array[MarkdownTableAlign],
+    rows~ : Array[Array[Array[MarkdownInline]]],
+  )
   ThematicBreak
 }
 
@@ -460,6 +503,259 @@ fn parse_task_prefix(content : String) -> (Bool?, String) {
 }
 
 ///|
+
+///|
+/// Concatenate visible plain text of parsed `MarkdownInline` nodes.
+pub fn markdown_inlines_plain_text(inlines : Array[MarkdownInline]) -> String {
+  let sb = StringBuilder()
+  fn walk(nodes : Array[MarkdownInline]) {
+    for node in nodes {
+      match node {
+        Text(s) | Code(s) => sb.write_string(s)
+        Strong(xs)
+        | Emphasis(xs)
+        | Link(children=xs, ..)
+        | DisallowedLink(xs) => walk(xs)
+      }
+    }
+  }
+  walk(inlines)
+  sb.to_string()
+}
+
+///|
+/// Generate a GitHub / `rehype-slug` style anchor id from heading text.
+pub fn slugify_heading(text : String) -> String {
+  let lower = text.trim().to_lower()
+  let sb = StringBuilder()
+  let mut pending_dash = false
+  let mut has_output = false
+  for ch in lower {
+    let code = ch.to_int()
+    let is_ascii_alnum = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+    // Keep non-ASCII letters/CJK ideographs (>= 0x80) except common wide punctuation
+    let is_non_ascii_word = code >= 0x80 &&
+      code != 0x3001 &&
+      code != 0x3002 &&
+      code != 0xff0c &&
+      code != 0xff1a &&
+      code != 0x2014 &&
+      code != 0x2013
+    if is_ascii_alnum || is_non_ascii_word {
+      if pending_dash && has_output {
+        sb.write_char('-')
+      }
+      sb.write_char(ch)
+      pending_dash = false
+      has_output = true
+    } else if ch == ' ' || ch == '\t' || ch == '-' || ch == '_' || ch == '/' {
+      if has_output {
+        pending_dash = true
+      }
+    }
+  }
+  let res = sb.to_string()
+  if res == "" {
+    "section"
+  } else {
+    res
+  }
+}
+
+///|
+fn next_unique_slug(counts : Map[String, Int32], text : String) -> String {
+  let base = slugify_heading(text)
+  if !counts.contains(base) {
+    counts[base] = 1
+    return base
+  }
+  let mut n = counts[base]
+  while counts.contains(base + "-" + n.to_string()) {
+    n += 1
+  }
+  let unique = base + "-" + n.to_string()
+  counts[base] = n + 1
+  counts[unique] = 1
+  unique
+}
+
+///|
+/// Extract deduplicated heading entries (`h{min_level}..h{max_level}`) matching rendered HTML `id` attributes.
+pub fn extract_headings(
+  doc : MarkdownDocument,
+  min_level~ : Int32 = 2,
+  max_level~ : Int32 = 3,
+) -> Array[MarkdownHeading] {
+  let counts : Map[String, Int32] = Map([])
+  let out : Array[MarkdownHeading] = []
+  fn walk_blocks(blocks : Array[MarkdownBlock]) {
+    for blk in blocks {
+      match blk {
+        Heading(level~, content~) => {
+          let text = markdown_inlines_plain_text(content).trim().to_owned()
+          let id = next_unique_slug(counts, text)
+          if level >= min_level && level <= max_level {
+            out.push({ id, text, level, })
+          }
+        }
+        Blockquote(inner) => walk_blocks(inner)
+        List(items~, ..) =>
+          for item in items {
+            walk_blocks(item.blocks)
+          }
+        _ => ()
+      }
+    }
+  }
+  walk_blocks(doc.blocks)
+  out
+}
+
+///|
+/// Parse a fenced code block opening info string into language + `.mbt.md` check mode.
+pub fn parse_code_fence_info(raw : String) -> CodeFenceInfo {
+  let trimmed = raw.trim().to_owned()
+  if trimmed == "" {
+    return { lang: "", mode: Plain, raw_info: "", }
+  }
+  let tokens : Array[String] = []
+  for part in trimmed.split(" ") {
+    let t = part.trim().to_owned()
+    if t != "" {
+      tokens.push(t.to_lower())
+    }
+  }
+  if tokens.is_empty() {
+    return { lang: "", mode: Plain, raw_info: trimmed, }
+  }
+  let first = tokens[0]
+  if first == "mbt" || first == "moonbit" {
+    let mut mode = CodeFenceMode::Check
+    for i in 1..<tokens.length() {
+      if tokens[i] == "nocheck" || tokens[i] == "no-check" {
+        mode = NoCheck
+        break
+      } else if tokens[i] == "test" {
+        mode = Test
+      }
+    }
+    { lang: "moonbit", mode, raw_info: trimmed, }
+  } else {
+    { lang: first, mode: Plain, raw_info: trimmed, }
+  }
+}
+
+///|
+/// Split a GFM pipe-table row into trimmed cell strings, respecting backtick spans and `\|`.
+fn split_table_cells(line : String) -> Array[String] {
+  let mut trimmed = line.trim().to_owned()
+  if trimmed.has_prefix("|") {
+    trimmed = trimmed[1:].to_owned()
+  }
+  if trimmed.has_suffix("|") && !trimmed.has_suffix("\\|") {
+    trimmed = trimmed[:trimmed.length() - 1].to_owned()
+  }
+  let cells : Array[String] = []
+  let sb = StringBuilder()
+  let mut in_tick = false
+  let chars = trimmed.to_array()
+  let mut i = 0
+  while i < chars.length() {
+    let ch = chars[i]
+    if ch == '\\' && i + 1 < chars.length() && chars[i + 1] == '|' {
+      sb.write_char('|')
+      i += 2
+      continue
+    }
+    if ch == '`' {
+      in_tick = !in_tick
+      sb.write_char(ch)
+      i += 1
+      continue
+    }
+    if ch == '|' && !in_tick {
+      cells.push(sb.to_string().trim().to_owned())
+      sb.reset()
+      i += 1
+      continue
+    }
+    sb.write_char(ch)
+    i += 1
+  }
+  cells.push(sb.to_string().trim().to_owned())
+  cells
+}
+
+///|
+/// Parse a GFM delimiter row (`| --- | :--- | :---: | ---: |`) matching `expected_cols`.
+fn parse_table_separator(
+  line : String,
+  expected_cols : Int32,
+) -> Array[MarkdownTableAlign]? {
+  if expected_cols <= 0 {
+    return None
+  }
+  let trimmed = line.trim().to_owned()
+  if !trimmed.contains("|") && expected_cols > 1 {
+    return None
+  }
+  if !trimmed.contains("-") {
+    return None
+  }
+  let cells = split_table_cells(trimmed)
+  if cells.length() != expected_cols {
+    return None
+  }
+  let aligns : Array[MarkdownTableAlign] = []
+  for cell in cells {
+    if cell == "" {
+      return None
+    }
+    let has_left = cell.has_prefix(":")
+    let has_right = cell.has_suffix(":")
+    let mut mid = cell
+    if has_left {
+      mid = mid[1:].to_owned()
+    }
+    if has_right && mid.length() >= 1 {
+      mid = mid[:mid.length() - 1].to_owned()
+    }
+    if mid.is_empty() {
+      return None
+    }
+    for ch in mid {
+      if ch != '-' {
+        return None
+      }
+    }
+    let align = match (has_left, has_right) {
+      (true, true) => MarkdownTableAlign::AlignCenter
+      (true, false) => MarkdownTableAlign::AlignLeft
+      (false, true) => MarkdownTableAlign::AlignRight
+      (false, false) => MarkdownTableAlign::AlignNone
+    }
+    aligns.push(align)
+  }
+  Some(aligns)
+}
+
+///|
+fn is_table_start(lines : Array[String], idx : Int32) -> Bool {
+  if idx + 1 >= lines.length() {
+    return false
+  }
+  let hdr = lines[idx].trim().to_owned()
+  if !hdr.contains("|") {
+    return false
+  }
+  let cols = split_table_cells(hdr)
+  if cols.is_empty() {
+    return false
+  }
+  parse_table_separator(lines[idx + 1], cols.length()) is Some(_)
+}
+
+///|
 fn parse_blocks(
   lines : Array[String],
   line_offset : Int32,
@@ -496,6 +792,47 @@ fn parse_blocks(
     if is_horizontal_rule(trimmed) {
       blocks.push(ThematicBreak)
       i += 1
+      continue
+    }
+    // GFM pipe table
+    if is_table_start(lines, i) {
+      let hdr_raw = split_table_cells(lines[i].trim().to_owned())
+      let col_count = hdr_raw.length()
+      let alignments = match
+        parse_table_separator(lines[i + 1].trim().to_owned(), col_count) {
+        Some(a) => a
+        None => Array::make(col_count, MarkdownTableAlign::AlignNone)
+      }
+      let headers : Array[Array[MarkdownInline]] = hdr_raw.map(fn(cell) {
+        parse_inline_ast(cell, depth + 1, line_num, problems)
+      })
+      i += 2
+      let rows : Array[Array[Array[MarkdownInline]]] = []
+      while i < n {
+        let rt = lines[i].trim().to_owned()
+        if rt == "" ||
+          !rt.contains("|") ||
+          rt.has_prefix("```") ||
+          rt.has_prefix(">") ||
+          is_horizontal_rule(rt) ||
+          heading_level(rt) is Some(_) {
+          break
+        }
+        let row_num = line_offset + i + 1
+        let raw_cells = split_table_cells(rt)
+        let row : Array[Array[MarkdownInline]] = []
+        for col in 0..<col_count {
+          let cell_txt = if col < raw_cells.length() {
+            raw_cells[col]
+          } else {
+            ""
+          }
+          row.push(parse_inline_ast(cell_txt, depth + 1, row_num, problems))
+        }
+        rows.push(row)
+        i += 1
+      }
+      blocks.push(Table(headers~, alignments~, rows~))
       continue
     }
     // ATX Heading
@@ -608,6 +945,7 @@ fn parse_blocks(
         pt.has_prefix("- ") ||
         pt.has_prefix("* ") ||
         is_horizontal_rule(pt) ||
+        is_table_start(lines, i) ||
         heading_level(pt) is Some(_) ||
         is_ordered_item(pt) is Some(_) {
         break
@@ -666,7 +1004,11 @@ fn[Msg, R] render_inline(node : MarkdownInline) -> @Ui.ViewNode[Msg, R] {
 }
 
 ///|
-fn[Msg, R] render_list_item(item : MarkdownListItem) -> @Ui.ViewNode[Msg, R] {
+fn[Msg, R] render_list_item(
+  item : MarkdownListItem,
+  slug_counts : Map[String, Int32],
+  include_heading_ids : Bool,
+) -> @Ui.ViewNode[Msg, R] {
   let children : Array[@Ui.ViewNode[Msg, R]] = []
   match item.checked {
     Some(is_checked) => {
@@ -686,23 +1028,51 @@ fn[Msg, R] render_list_item(item : MarkdownListItem) -> @Ui.ViewNode[Msg, R] {
         for inl in inlines {
           children.push(render_inline(inl))
         }
-      other => children.push(render_block(other))
+      other =>
+        children.push(
+          render_block_with_slugs(other, slug_counts, include_heading_ids),
+        )
     }
   } else {
     for blk in item.blocks {
-      children.push(render_block(blk))
+      children.push(
+        render_block_with_slugs(blk, slug_counts, include_heading_ids),
+      )
     }
   }
   @Ui.ViewBuilder::make("li").children(children)
 }
 
 ///|
-fn[Msg, R] render_block(block : MarkdownBlock) -> @Ui.ViewNode[Msg, R] {
+fn table_align_style(align : MarkdownTableAlign) -> String? {
+  match align {
+    AlignNone => None
+    AlignLeft => Some("text-align:left")
+    AlignCenter => Some("text-align:center")
+    AlignRight => Some("text-align:right")
+  }
+}
+
+///|
+fn[Msg, R] render_block_with_slugs(
+  block : MarkdownBlock,
+  slug_counts : Map[String, Int32],
+  include_heading_ids : Bool,
+) -> @Ui.ViewNode[Msg, R] {
   match block {
-    Heading(level~, content~) =>
-      @Ui.ViewBuilder::make("h" + level.to_string()).children(
-        content.map(render_inline),
-      )
+    Heading(level~, content~) => {
+      let b = @Ui.ViewBuilder::make("h" + level.to_string())
+      let b2 = if include_heading_ids {
+        let id = next_unique_slug(
+          slug_counts,
+          markdown_inlines_plain_text(content).trim().to_owned(),
+        )
+        b.attr("id", id)
+      } else {
+        b
+      }
+      b2.children(content.map(render_inline))
+    }
     Paragraph(content) =>
       @Ui.ViewBuilder::make("p").children(content.map(render_inline))
     CodeBlock(lang~, code~) => {
@@ -716,11 +1086,54 @@ fn[Msg, R] render_block(block : MarkdownBlock) -> @Ui.ViewNode[Msg, R] {
       @Ui.ViewBuilder::make("pre").children([code_el])
     }
     Blockquote(inner) =>
-      @Ui.ViewBuilder::make("blockquote").children(inner.map(render_block))
+      @Ui.ViewBuilder::make("blockquote").children(
+        inner.map(fn(b) {
+          render_block_with_slugs(b, slug_counts, include_heading_ids)
+        }),
+      )
     List(ordered~, items~) =>
       @Ui.ViewBuilder::make(if ordered { "ol" } else { "ul" }).children(
-        items.map(render_list_item),
+        items.map(fn(it) {
+          render_list_item(it, slug_counts, include_heading_ids)
+        }),
       )
+    Table(headers~, alignments~, rows~) => {
+      let th_nodes : Array[@Ui.ViewNode[Msg, R]] = []
+      for idx in 0..<headers.length() {
+        let b = @Ui.ViewBuilder::make("th")
+        let b2 = if idx < alignments.length() {
+          match table_align_style(alignments[idx]) {
+            Some(st) => b.attr("style", st)
+            None => b
+          }
+        } else {
+          b
+        }
+        th_nodes.push(b2.children(headers[idx].map(render_inline)))
+      }
+      let thead = @Ui.ViewBuilder::make("thead").children([
+        @Ui.ViewBuilder::make("tr").children(th_nodes),
+      ])
+      let tr_nodes : Array[@Ui.ViewNode[Msg, R]] = []
+      for row in rows {
+        let td_nodes : Array[@Ui.ViewNode[Msg, R]] = []
+        for idx in 0..<row.length() {
+          let b = @Ui.ViewBuilder::make("td")
+          let b2 = if idx < alignments.length() {
+            match table_align_style(alignments[idx]) {
+              Some(st) => b.attr("style", st)
+              None => b
+            }
+          } else {
+            b
+          }
+          td_nodes.push(b2.children(row[idx].map(render_inline)))
+        }
+        tr_nodes.push(@Ui.ViewBuilder::make("tr").children(td_nodes))
+      }
+      let tbody = @Ui.ViewBuilder::make("tbody").children(tr_nodes)
+      @Ui.ViewBuilder::make("table").children([thead, tbody])
+    }
     ThematicBreak => @Ui.ViewBuilder::make("hr").to_node()
   }
 }
@@ -730,12 +1143,18 @@ fn[Msg, R] render_block(block : MarkdownBlock) -> @Ui.ViewNode[Msg, R] {
 pub fn[Msg, R] markdown_document_to_view(
   doc : MarkdownDocument,
   class_name? : String,
+  include_heading_ids~ : Bool = false,
 ) -> @Ui.ViewNode[Msg, R] {
   let root = match class_name {
     Some(cls) => @Ui.ViewBuilder::make("div").class_name(cls)
     None => @Ui.ViewBuilder::make("div")
   }
-  root.children(doc.blocks.map(render_block))
+  let slug_counts : Map[String, Int32] = Map([])
+  root.children(
+    doc.blocks.map(fn(blk) {
+      render_block_with_slugs(blk, slug_counts, include_heading_ids)
+    }),
+  )
 }
 
 ///|
@@ -748,7 +1167,32 @@ pub struct MarkdownWithFrontmatter {
 }
 
 ///|
+fn strip_yaml_quotes(raw : String) -> String {
+  let v = raw.trim().to_owned()
+  if (v.has_prefix("\"") && v.has_suffix("\"") && v.length() >= 2) ||
+    (v.has_prefix("'") && v.has_suffix("'") && v.length() >= 2) {
+    v[1:v.length() - 1].to_owned()
+  } else {
+    v
+  }
+}
+
+///|
+fn count_leading_indent(line : String) -> Int32 {
+  let mut indent = 0
+  for ch in line {
+    if ch == ' ' || ch == '\t' {
+      indent += 1
+    } else {
+      break
+    }
+  }
+  indent
+}
+
+///|
 /// Extract an optional leading YAML frontmatter block (`--- ... ---`) and parse the Markdown body (`#11635`).
+/// Preserves multi-line `.mbt.md` `moonbit:` blocks inside `raw_frontmatter` without polluting top-level scalar fields.
 pub fn parse_markdown_frontmatter(markdown : String) -> MarkdownWithFrontmatter {
   let clean = if markdown.has_prefix("\u{FEFF}") {
     markdown[1:].to_owned()
@@ -776,19 +1220,77 @@ pub fn parse_markdown_frontmatter(markdown : String) -> MarkdownWithFrontmatter 
     }
     if end_idx > 0 {
       let fm_lines : Array[String] = []
+      let mut list_key : String? = None
+      let mut in_nested_block = false
       for i in 1..<end_idx {
         let line = lines[i]
         fm_lines.push(line)
-        match line.find(":") {
-          Some(at) if at > 0 => {
-            let k = line[:at].trim().to_owned()
-            let mut v = line[at + 1:].trim().to_owned()
-            if (v.has_prefix("\"") && v.has_suffix("\"") && v.length() >= 2) ||
-              (v.has_prefix("'") && v.has_suffix("'") && v.length() >= 2) {
-              v = v[1:v.length() - 1].to_owned()
+        let stripped = line.trim().to_owned()
+        if stripped == "" || stripped.has_prefix("#") {
+          continue
+        }
+        let indent = count_leading_indent(line)
+        if indent > 0 {
+          if in_nested_block {
+            continue
+          }
+          match list_key {
+            Some(lk) if stripped.has_prefix("- ") => {
+              let item = strip_yaml_quotes(stripped[2:].to_owned())
+              if item.contains(":") && !item.has_prefix("http") {
+                in_nested_block = true
+              } else {
+                let prev = fm.get(lk).unwrap_or("")
+                fm[lk] = if prev == "" { item } else { prev + ", " + item }
+              }
             }
-            if k != "" {
-              fm[k] = v
+            _ => in_nested_block = true
+          }
+          continue
+        }
+        list_key = None
+        in_nested_block = false
+        match stripped.find(":") {
+          Some(at) if at > 0 => {
+            let k = stripped[:at].trim().to_owned()
+            let raw_v = stripped[at + 1:].trim().to_owned()
+            if k == "" || k.has_prefix("-") {
+              continue
+            }
+            if raw_v == "" {
+              let mut next_is_scalar_list = false
+              for j in (i + 1)..<end_idx {
+                let nt = lines[j].trim().to_owned()
+                if nt == "" || nt.has_prefix("#") {
+                  continue
+                }
+                if count_leading_indent(lines[j]) > 0 && nt.has_prefix("- ") {
+                  let after_dash = nt[2:].trim().to_owned()
+                  next_is_scalar_list = !after_dash.contains(":") ||
+                    after_dash.has_prefix("http")
+                }
+                break
+              }
+              fm[k] = ""
+              if next_is_scalar_list {
+                list_key = Some(k)
+              } else {
+                in_nested_block = true
+              }
+            } else if raw_v.has_prefix("[") &&
+              raw_v.has_suffix("]") &&
+              raw_v.length() >= 2 {
+              let inner = raw_v[1:raw_v.length() - 1].to_owned()
+              let parts : Array[String] = []
+              for part in inner.split(",") {
+                let cleaned = strip_yaml_quotes(part.to_owned())
+                if cleaned != "" {
+                  parts.push(cleaned)
+                }
+              }
+              fm[k] = parts.join(", ")
+            } else {
+              fm[k] = strip_yaml_quotes(raw_v)
             }
           }
           _ => ()
