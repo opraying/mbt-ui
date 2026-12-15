@@ -52,6 +52,20 @@ pub struct DomEventPayload {
   priv checked_flag : Bool
   priv key_str : String
   priv mut default_prevented : Bool
+  priv client_x_val : Double
+  priv client_y_val : Double
+  priv button_val : Int32
+  priv delta_y_val : Double
+  priv ctrl_key_flag : Bool
+  priv meta_key_flag : Bool
+  priv shift_key_flag : Bool
+  priv alt_key_flag : Bool
+  priv is_composing_flag : Bool
+  priv selection_start_val : Int32?
+  priv selection_end_val : Int32?
+  priv clipboard_text_str : String
+  priv detail_json_val : Json?
+  priv mut propagation_stopped : Bool
 }
 
 ///|
@@ -60,12 +74,39 @@ pub fn DomEventPayload::make(
   value~ : String = "",
   checked~ : Bool = false,
   key~ : String = "",
+  client_x~ : Double = 0.0,
+  client_y~ : Double = 0.0,
+  button~ : Int32 = 0,
+  delta_y~ : Double = 0.0,
+  ctrl_key~ : Bool = false,
+  meta_key~ : Bool = false,
+  shift_key~ : Bool = false,
+  alt_key~ : Bool = false,
+  is_composing~ : Bool = false,
+  selection_start? : Int32,
+  selection_end? : Int32,
+  clipboard_text~ : String = "",
+  detail_json? : Json,
 ) -> DomEventPayload {
   {
     value_str: value,
     checked_flag: checked,
     key_str: key,
     default_prevented: false,
+    client_x_val: client_x,
+    client_y_val: client_y,
+    button_val: button,
+    delta_y_val: delta_y,
+    ctrl_key_flag: ctrl_key,
+    meta_key_flag: meta_key,
+    shift_key_flag: shift_key,
+    alt_key_flag: alt_key,
+    is_composing_flag: is_composing,
+    selection_start_val: selection_start,
+    selection_end_val: selection_end,
+    clipboard_text_str: clipboard_text,
+    detail_json_val: detail_json,
+    propagation_stopped: false,
   }
 }
 
@@ -97,6 +138,96 @@ pub fn DomEventPayload::mark_default_prevented(self : DomEventPayload) -> Unit {
 /// Return whether `preventDefault()` was triggered for this event.
 pub fn DomEventPayload::is_default_prevented(self : DomEventPayload) -> Bool {
   self.default_prevented
+}
+
+///|
+/// Read horizontal pointer/mouse client coordinate.
+pub fn DomEventPayload::client_x(self : DomEventPayload) -> Double {
+  self.client_x_val
+}
+
+///|
+/// Read vertical pointer/mouse client coordinate.
+pub fn DomEventPayload::client_y(self : DomEventPayload) -> Double {
+  self.client_y_val
+}
+
+///|
+/// Read pointer/mouse button index.
+pub fn DomEventPayload::button(self : DomEventPayload) -> Int32 {
+  self.button_val
+}
+
+///|
+/// Read wheel vertical delta (`deltaY`).
+pub fn DomEventPayload::delta_y(self : DomEventPayload) -> Double {
+  self.delta_y_val
+}
+
+///|
+/// Return whether Ctrl modifier was pressed.
+pub fn DomEventPayload::ctrl_key(self : DomEventPayload) -> Bool {
+  self.ctrl_key_flag
+}
+
+///|
+/// Return whether Meta (Command/Win) modifier was pressed.
+pub fn DomEventPayload::meta_key(self : DomEventPayload) -> Bool {
+  self.meta_key_flag
+}
+
+///|
+/// Return whether Shift modifier was pressed.
+pub fn DomEventPayload::shift_key(self : DomEventPayload) -> Bool {
+  self.shift_key_flag
+}
+
+///|
+/// Return whether Alt modifier was pressed.
+pub fn DomEventPayload::alt_key(self : DomEventPayload) -> Bool {
+  self.alt_key_flag
+}
+
+///|
+/// Return whether the input event occurred during an active IME composition.
+pub fn DomEventPayload::is_composing(self : DomEventPayload) -> Bool {
+  self.is_composing_flag
+}
+
+///|
+/// Read text selection start index if available on the target element.
+pub fn DomEventPayload::selection_start(self : DomEventPayload) -> Int32? {
+  self.selection_start_val
+}
+
+///|
+/// Read text selection end index if available on the target element.
+pub fn DomEventPayload::selection_end(self : DomEventPayload) -> Int32? {
+  self.selection_end_val
+}
+
+///|
+/// Read plain text from `clipboardData` when handling clipboard events.
+pub fn DomEventPayload::clipboard_text(self : DomEventPayload) -> String {
+  self.clipboard_text_str
+}
+
+///|
+/// Read parsed JSON `detail` payload on `CustomEvent`s.
+pub fn DomEventPayload::detail_json(self : DomEventPayload) -> Json? {
+  self.detail_json_val
+}
+
+///|
+/// Request stopping event propagation on the host DOM event.
+pub fn DomEventPayload::stop_propagation(self : DomEventPayload) -> Unit {
+  self.propagation_stopped = true
+}
+
+///|
+/// Return whether `stopPropagation()` was requested on this payload.
+pub fn DomEventPayload::is_propagation_stopped(self : DomEventPayload) -> Bool {
+  self.propagation_stopped
 }
 
 ///|
@@ -170,6 +301,7 @@ pub enum VNode[Msg] {
   )
   Child(ChildMount[Msg])
   BoundPlace(slot_name~ : String, item_key~ : String?, fallback~ : VNode[Msg]?)
+  ClientOnly(key~ : String, fallback~ : VNode[Msg], child~ : VNode[Msg])
 }
 
 ///|
@@ -316,6 +448,12 @@ fn[A, B] map_vnode(node : VNode[A], f : (A) -> B) -> VNode[B] {
         item_key~,
         fallback=fallback.map(fn(fb) { map_vnode(fb, f) }),
       )
+    ClientOnly(key~, fallback~, child~) =>
+      ClientOnly(
+        key~,
+        fallback=map_vnode(fallback, f),
+        child=map_vnode(child, f),
+      )
   }
 }
 
@@ -348,6 +486,10 @@ fn[Msg] collect_vnode_text(node : VNode[Msg], buf : StringBuilder) -> Unit {
         Some(fb) => collect_vnode_text(fb, buf)
         None => ()
       }
+    ClientOnly(fallback~, child~, ..) => {
+      ignore(fallback)
+      collect_vnode_text(child, buf)
+    }
   }
 }
 
@@ -683,6 +825,24 @@ pub fn[Msg, R] ViewBuilder::on_with(
 }
 
 ///|
+/// Render trusted raw HTML inside this element (`UiHtml` emits verbatim; `UiDom` syncs `innerHTML`).
+pub fn[Msg, R] ViewBuilder::raw_html(
+  self : ViewBuilder[Msg, R],
+  html : String,
+) -> ViewNode[Msg, R] {
+  self.prop_str("__mbt_raw_html", html).to_node()
+}
+
+///|
+/// Attach an element-level mount callback identifier (`UiDom::on_mount`).
+pub fn[Msg, R] ViewBuilder::mount_id(
+  self : ViewBuilder[Msg, R],
+  id : String,
+) -> ViewBuilder[Msg, R] {
+  self.prop_str("__mbt_mount_id", id)
+}
+
+///|
 /// Finalize this element with zero children.
 pub fn[Msg, R] ViewBuilder::to_node(
   self : ViewBuilder[Msg, R],
@@ -819,6 +979,21 @@ pub fn[Props, Msg, R] ViewCtx::el(
 ) -> ViewBuilder[Msg, R] {
   ignore(self)
   ViewBuilder::make(tag)
+}
+
+///|
+/// Render `fallback` during SSR (recording `"~deferred"`), and mount `child` on the client.
+pub fn[Props, Msg, R] ViewCtx::client_only(
+  self : ViewCtx[Props],
+  fallback~ : ViewNode[Msg, R] = ViewNode::empty(),
+  child : ViewNode[Msg, R],
+  key~ : String = "0",
+) -> ViewNode[Msg, R] {
+  ignore(self)
+  {
+    raw: ClientOnly(key~, fallback=fallback.raw, child=child.raw),
+    phantom: None,
+  }
 }
 
 ///|

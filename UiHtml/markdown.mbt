@@ -739,6 +739,88 @@ pub fn[Msg, R] markdown_document_to_view(
 }
 
 ///|
+/// Parsed Markdown document with extracted leading YAML frontmatter (`--- ... ---`).
+pub struct MarkdownWithFrontmatter {
+  frontmatter : Map[String, String]
+  raw_frontmatter : String
+  body : String
+  parsed : LenientParsed
+}
+
+///|
+/// Extract an optional leading YAML frontmatter block (`--- ... ---`) and parse the Markdown body (`#11635`).
+pub fn parse_markdown_frontmatter(markdown : String) -> MarkdownWithFrontmatter {
+  let clean = if markdown.has_prefix("\u{FEFF}") {
+    markdown[1:].to_owned()
+  } else {
+    markdown
+  }
+  let lines : Array[String] = []
+  for raw in clean.split("\n") {
+    let s = raw.to_owned()
+    if s.has_suffix("\r") {
+      lines.push(s[:s.length() - 1].to_owned())
+    } else {
+      lines.push(s)
+    }
+  }
+  let fm : Map[String, String] = Map([])
+  if lines.length() >= 2 && lines[0].trim().to_owned() == "---" {
+    let mut end_idx = -1
+    for i in 1..<lines.length() {
+      let trimmed = lines[i].trim().to_owned()
+      if trimmed == "---" || trimmed == "..." {
+        end_idx = i
+        break
+      }
+    }
+    if end_idx > 0 {
+      let fm_lines : Array[String] = []
+      for i in 1..<end_idx {
+        let line = lines[i]
+        fm_lines.push(line)
+        match line.find(":") {
+          Some(at) if at > 0 => {
+            let k = line[:at].trim().to_owned()
+            let mut v = line[at + 1:].trim().to_owned()
+            if (v.has_prefix("\"") && v.has_suffix("\"") && v.length() >= 2) ||
+              (v.has_prefix("'") && v.has_suffix("'") && v.length() >= 2) {
+              v = v[1:v.length() - 1].to_owned()
+            }
+            if k != "" {
+              fm[k] = v
+            }
+          }
+          _ => ()
+        }
+      }
+      let mut start_body = end_idx + 1
+      while start_body < lines.length() &&
+            lines[start_body].trim().to_owned() == "" {
+        start_body += 1
+      }
+      let body_lines : Array[String] = []
+      for i in start_body..<lines.length() {
+        body_lines.push(lines[i])
+      }
+      let body = body_lines.join("\n")
+      return {
+        frontmatter: fm,
+        raw_frontmatter: fm_lines.join("\n"),
+        body,
+        parsed: parse_markdown_lenient(body),
+      }
+    }
+  }
+  {
+    frontmatter: fm,
+    raw_frontmatter: "",
+    body: clean,
+    parsed: parse_markdown_lenient(clean),
+  }
+}
+
+///|
 /// Render a CommonMark + GFM task-list string to a safe, zero-XSS `@Ui.ViewNode[Msg, R]`.
 /// Supports headings, fenced code blocks, ordered/unordered/task lists, nested blockquotes,
 /// horizontal rules, paragraphs, and inline `` `code` ``, `**bold**`, `*italic*`, and `[label](safe-url)`.

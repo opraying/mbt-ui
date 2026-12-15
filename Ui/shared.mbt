@@ -113,6 +113,7 @@ pub fn[S, InMsg, Msg, R] send_shared(
       msg_dyn=slot.msg_slot.pack(msg),
     ),
     skip_on_restore_flag: false,
+    skip_on_server_flag: false,
     phantom: None,
   }
 }

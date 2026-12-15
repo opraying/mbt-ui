@@ -135,6 +135,226 @@ fn decode_uri_component_linear(raw : String) -> String? {
 }
 
 ///|
+fn upper_hex_byte(b : Int32) -> String {
+  let digits = "0123456789ABCDEF"
+  let hi = (b >> 4) & 0xF
+  let lo = b & 0xF
+  digits[hi:hi + 1].to_owned() + digits[lo:lo + 1].to_owned()
+}
+
+///|
+fn is_unreserved_search_byte(b : Int32) -> Bool {
+  (b >= 0x41 && b <= 0x5A) ||
+  (b >= 0x61 && b <= 0x7A) ||
+  (b >= 0x30 && b <= 0x39) ||
+  b == 0x2D ||
+  b == 0x2E ||
+  b == 0x5F ||
+  b == 0x2A
+}
+
+///|
+/// Encode a search key or value as `application/x-www-form-urlencoded` (space -> `+`).
+pub fn encode_search_component(raw : String) -> String {
+  let buf = StringBuilder()
+  for ch in raw {
+    let code = ch.to_int()
+    if code == 0x20 {
+      buf.write_char('+')
+    } else if code < 0x80 && is_unreserved_search_byte(code) {
+      buf.write_char(ch)
+    } else if code < 0x80 {
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(code))
+    } else if code < 0x800 {
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(0xC0 | (code >> 6)))
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(0x80 | (code & 0x3F)))
+    } else if code < 0x10000 {
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(0xE0 | (code >> 12)))
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(0x80 | ((code >> 6) & 0x3F)))
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(0x80 | (code & 0x3F)))
+    } else {
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(0xF0 | (code >> 18)))
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(0x80 | ((code >> 12) & 0x3F)))
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(0x80 | ((code >> 6) & 0x3F)))
+      buf.write_char('%')
+      buf.write_string(upper_hex_byte(0x80 | (code & 0x3F)))
+    }
+  }
+  buf.to_string()
+}
+
+///|
+/// Check whether a route segment is safe (rejects empty, `.`, `..`, `%2e` variants, control chars, `\`, `?`, `#`, `/`, trailing space, `#11626`).
+pub fn is_safe_path_segment(seg : String) -> Bool {
+  if seg == "" || seg == "." || seg == ".." || seg.has_suffix(" ") {
+    return false
+  }
+  let lower = seg.to_lower()
+  if lower == "%2e" || lower == "%2e%2e" || lower == ".%2e" || lower == "%2e." {
+    return false
+  }
+  for ch in seg {
+    let c = ch.to_int()
+    if c < 0x20 || ch == '/' || ch == '\\' || ch == '?' || ch == '#' {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Reject dangerous script/SVG/HTML navigation protocols (`javascript:`, `vbscript:`,
+/// `data:text/html`, `data:image/svg+xml`, `data:application/xhtml+xml`), stripping all
+/// ASCII control characters (`<= 0x20 || 0x7F`).
+pub fn is_dangerous_url(url : String) -> Bool {
+  let scheme = StringBuilder()
+  let mut found_colon = false
+  let mut colon_idx = -1
+  let mut i = 0
+  for ch in url {
+    let c = ch.to_int()
+    if c <= 0x20 || c == 0x7F {
+      i += 1
+      continue
+    }
+    if ch == ':' {
+      found_colon = true
+      colon_idx = i
+      break
+    }
+    if ch == '/' || ch == '?' || ch == '#' {
+      return false
+    }
+    scheme.write_char(ch)
+    i += 1
+  }
+  if !found_colon {
+    return false
+  }
+  let s = scheme.to_string().to_lower()
+  if s == "javascript" || s == "vbscript" {
+    return true
+  }
+  if s == "data" && colon_idx >= 0 {
+    let media = StringBuilder()
+    let mut past_colon = false
+    let mut idx = 0
+    for ch in url {
+      if !past_colon {
+        if idx == colon_idx {
+          past_colon = true
+        }
+        idx += 1
+        continue
+      }
+      let c = ch.to_int()
+      if c <= 0x20 || c == 0x7F {
+        continue
+      }
+      if ch == ';' || ch == ',' {
+        break
+      }
+      media.write_char(ch)
+    }
+    let mt = media.to_string().to_lower()
+    return mt == "text/html" ||
+      mt == "image/svg+xml" ||
+      mt == "application/xhtml+xml"
+  }
+  false
+}
+
+///|
+/// Apply a search parameter patch (`Some(v)` sets, `None` deletes) onto `current_url`,
+/// preserving undeclared search parameters and `#hash` fragments.
+pub fn apply_search_patch(
+  current_url : String,
+  pairs : ArrayView[(String, String?)],
+) -> String {
+  let (before_hash, hash_suffix) = match current_url.find("#") {
+    Some(i) => (current_url[:i].to_owned(), current_url[i:].to_owned())
+    None => (current_url, "")
+  }
+  let (pathname, raw_query) = match before_hash.find("?") {
+    Some(i) => (before_hash[:i].to_owned(), before_hash[i + 1:].to_owned())
+    None => (before_hash, "")
+  }
+  let patched_keys : Map[String, Bool] = Map([])
+  let ordered_set : Array[(String, String)] = []
+  for pair in pairs {
+    patched_keys[pair.0] = true
+    match pair.1 {
+      Some(v) => {
+        let mut replaced = false
+        for idx, prev in ordered_set {
+          if prev.0 == pair.0 {
+            ordered_set[idx] = (pair.0, v)
+            replaced = true
+            break
+          }
+        }
+        if !replaced {
+          ordered_set.push((pair.0, v))
+        }
+      }
+      None => {
+        // Remove any earlier Some(v) for the same key in this patch batch.
+        let kept : Array[(String, String)] = []
+        for prev in ordered_set {
+          if prev.0 != pair.0 {
+            kept.push(prev)
+          }
+        }
+        ordered_set.clear()
+        for prev in kept {
+          ordered_set.push(prev)
+        }
+      }
+    }
+  }
+  let out_pairs : Array[String] = []
+  if raw_query != "" {
+    for raw_pair in raw_query.split("&") {
+      let p = raw_pair.to_owned()
+      if p == "" {
+        continue
+      }
+      let raw_k = match p.find("=") {
+        Some(at) => p[:at].to_owned()
+        None => p
+      }
+      let k_decoded = decode_uri_component_linear(
+        raw_k.replace_all(old="+", new=" "),
+      )
+      match k_decoded {
+        Some(k) if patched_keys.contains(k) => ()
+        _ => out_pairs.push(p)
+      }
+    }
+  }
+  for kv in ordered_set {
+    out_pairs.push(
+      encode_search_component(kv.0) + "=" + encode_search_component(kv.1),
+    )
+  }
+  let base_path = if pathname == "" { "/" } else { pathname }
+  if out_pairs.is_empty() {
+    base_path + hash_suffix
+  } else {
+    base_path + "?" + out_pairs.join("&") + hash_suffix
+  }
+}
+
+///|
 /// Linear-time O(n) path preprocessing: strips query/hash, trims trailing slashes with an index loop (`#11422`),
 /// and splits non-empty path segments.
 fn split_path_segments(path : String) -> Array[String] {
@@ -284,9 +504,140 @@ pub fn MatchedRoute::hash(self : MatchedRoute) -> String {
 }
 
 ///|
+/// Parse and return all query parameters as `Map[String, Array[String]]`.
+pub fn MatchedRoute::search_map(
+  self : MatchedRoute,
+) -> Map[String, Array[String]] {
+  parse_search_params(self.search_str).unwrap_or(Map([]))
+}
+
+///|
+/// Return the first query parameter value for `key`, if present.
+pub fn MatchedRoute::search_param(self : MatchedRoute, key : String) -> String? {
+  match self.search_map().get(key) {
+    Some(arr) if !arr.is_empty() => Some(arr[0])
+    _ => None
+  }
+}
+
+///|
+/// Return all query parameter values for `key` (in order).
+pub fn MatchedRoute::search_params_all(
+  self : MatchedRoute,
+  key : String,
+) -> Array[String] {
+  match self.search_map().get(key) {
+    Some(arr) => arr.copy()
+    None => []
+  }
+}
+
+///|
+/// Result of a `TypedRoutes::patch_search` command (`Router.PatchOutcome`).
+#derive(Eq, Debug)
+pub(all) enum PatchOutcome {
+  Navigated
+  Blocked
+  Stale
+}
+
+///|
+pub impl Show for PatchOutcome with fn output(self, logger) {
+  let label = match self {
+    Navigated => "navigated"
+    Blocked => "blocked"
+    Stale => "stale"
+  }
+  logger.write_string(label)
+}
+
+///|
+/// A declarative URL redirect rule attached to `TypedRoutes` (`Route.redirect`).
+pub struct RouteRedirect {
+  priv from_route : UiRoute
+  priv to_fn : (MatchedRoute) -> String
+  priv status_code : Int32
+}
+
+///|
+/// Define a redirect from pattern `from` (e.g. `"/old/:id"`) to target template `to` (e.g. `"/items/:id"`).
+pub fn UiRoute::redirect(
+  from : String,
+  to : String,
+  status~ : Int32 = 301,
+) -> RouteRedirect {
+  UiRoute::redirect_with(
+    from,
+    fn(mr) {
+      let (to_base, to_suffix) = match to.find("?") {
+        Some(i) => (to[:i].to_owned(), to[i:].to_owned())
+        None =>
+          match to.find("#") {
+            Some(i) => (to[:i].to_owned(), to[i:].to_owned())
+            None => (to, "")
+          }
+      }
+      let out = if to_base == "/" {
+        "/"
+      } else {
+        let segs : Array[String] = []
+        for raw_seg in to_base.split("/") {
+          let seg = raw_seg.to_owned()
+          if seg == "" {
+            continue
+          }
+          if seg == "*" {
+            let rest = mr.param("*").unwrap_or("")
+            if rest != "" {
+              segs.push(rest)
+            }
+          } else if seg.has_prefix(":") && seg.length() > 1 {
+            segs.push(mr.param(seg[1:].to_owned()).unwrap_or(""))
+          } else {
+            segs.push(seg)
+          }
+        }
+        "/" + segs.join("/")
+      }
+      let with_query = if to_suffix == "" && mr.search_str != "" {
+        out + "?" + mr.search_str
+      } else {
+        out + to_suffix
+      }
+      if !with_query.contains("#") && mr.hash_str != "" {
+        with_query + "#" + mr.hash_str
+      } else {
+        with_query
+      }
+    },
+    status~,
+  )
+}
+
+///|
+/// Define a redirect from pattern `from` using a dynamic target builder `(MatchedRoute) -> String`.
+pub fn UiRoute::redirect_with(
+  from : String,
+  to : (MatchedRoute) -> String,
+  status~ : Int32 = 301,
+) -> RouteRedirect {
+  { from_route: UiRoute::make(from), to_fn: to, status_code: status, }
+}
+
+///|
+/// Server-side HTTP route resolution outcome (`HtmlServerHttp`: 200 / 301 / 302 / 404).
+#derive(Eq, Debug)
+pub(all) enum HttpRouteResolution[R] {
+  Matched(route~ : R, status~ : Int32)
+  Redirect(location~ : String, status~ : Int32)
+  NotFound
+}
+
+///|
 /// A bidirectional ADT router mapping URLs to/from MoonBit route enum `R`.
 pub struct TypedRoutes[R] {
   priv entries : Array[(String, UiRoute)]
+  priv redirects : Array[RouteRedirect]
   priv decode : (MatchedRoute) -> R?
   priv encode : (R) -> MatchedRoute
 }
@@ -297,12 +648,35 @@ pub fn[R] TypedRoutes::make(
   routes : ArrayView[(String, UiRoute)],
   decode~ : (MatchedRoute) -> R?,
   encode~ : (R) -> MatchedRoute,
+  redirects~ : ArrayView[RouteRedirect] = [],
 ) -> TypedRoutes[R] {
   let entries : Array[(String, UiRoute)] = Array(capacity=routes.length())
   for pair in routes {
     entries.push(pair)
   }
-  { entries, decode, encode, }
+  let redirs : Array[RouteRedirect] = Array(capacity=redirects.length())
+  for r in redirects {
+    redirs.push(r)
+  }
+  { entries, redirects: redirs, decode, encode, }
+}
+
+///|
+/// Return a copy of this `TypedRoutes[R]` with additional `RouteRedirect` rules.
+pub fn[R] TypedRoutes::with_redirects(
+  self : TypedRoutes[R],
+  redirects : ArrayView[RouteRedirect],
+) -> TypedRoutes[R] {
+  let next = self.redirects.copy()
+  for r in redirects {
+    next.push(r)
+  }
+  {
+    entries: self.entries,
+    redirects: next,
+    decode: self.decode,
+    encode: self.encode,
+  }
 }
 
 ///|
@@ -319,11 +693,48 @@ fn extract_search_and_hash(url : String) -> (String, String) {
 }
 
 ///|
-/// Parse a URL path/query/hash string into `R?`.
-/// Decodes percent-escaped path segments; malformed percent-escapes or malformed search escapes
-/// route directly to a declared `"/*"` catch-all route (preserving raw segments in `params["*"]`),
-/// or return `None` when no catch-all route is declared (`#11215`, `#11422`).
-pub fn[R] TypedRoutes::parse(self : TypedRoutes[R], url : String) -> R? {
+fn match_route_pattern(
+  route : UiRoute,
+  decoded_segs : Array[String],
+) -> Map[String, String]? {
+  let rlen = route.segs.length()
+  let has_tail_wildcard = rlen > 0 && route.segs[rlen - 1] is Wildcard
+  if has_tail_wildcard {
+    if decoded_segs.length() < rlen - 1 {
+      return None
+    }
+  } else if rlen != decoded_segs.length() {
+    return None
+  }
+  let params_map : Map[String, String] = Map([])
+  for i, rseg in route.segs {
+    match rseg {
+      Lit(lit) => if decoded_segs[i] != lit { return None }
+      Param(name) => {
+        let val = decoded_segs[i]
+        if !is_safe_path_segment(val) {
+          return None
+        }
+        params_map[name] = val
+      }
+      Wildcard => {
+        let rest : Array[String] = []
+        for j in i..<decoded_segs.length() {
+          rest.push(decoded_segs[j])
+        }
+        params_map["*"] = rest.join("/")
+      }
+    }
+  }
+  Some(params_map)
+}
+
+///|
+fn[R] TypedRoutes::parse_internal(
+  self : TypedRoutes[R],
+  url : String,
+  hops_left : Int32,
+) -> (R?, Bool) {
   let raw_segs = split_path_segments(url)
   let (search_str, hash_str) = extract_search_and_hash(url)
   let decoded_segs : Array[String] = Array(capacity=raw_segs.length())
@@ -340,6 +751,23 @@ pub fn[R] TypedRoutes::parse(self : TypedRoutes[R], url : String) -> R? {
   if search_str != "" && parse_search_params(search_str) is None {
     malformed = true
   }
+  if !malformed && hops_left > 0 {
+    for redir in self.redirects {
+      match match_route_pattern(redir.from_route, decoded_segs) {
+        Some(params_map) => {
+          let mr : MatchedRoute = {
+            tag_name: "",
+            params_map,
+            search_str,
+            hash_str,
+          }
+          let target = (redir.to_fn)(mr)
+          return self.parse_internal(target, hops_left - 1)
+        }
+        None => ()
+      }
+    }
+  }
   let mut catch_all_entry : (String, UiRoute)? = None
   for pair in self.entries {
     if pair.1.segs.length() == 1 && pair.1.segs[0] is Wildcard {
@@ -351,40 +779,15 @@ pub fn[R] TypedRoutes::parse(self : TypedRoutes[R], url : String) -> R? {
     }
     let tag_name = pair.0
     let route = pair.1
-    let rlen = route.segs.length()
-    let has_tail_wildcard = rlen > 0 && route.segs[rlen - 1] is Wildcard
-    if has_tail_wildcard {
-      if decoded_segs.length() < rlen - 1 {
-        continue
-      }
-    } else if rlen != decoded_segs.length() {
-      continue
-    }
-    let params_map : Map[String, String] = Map([])
-    let mut matched = true
-    for i, rseg in route.segs {
-      match rseg {
-        Lit(lit) =>
-          if decoded_segs[i] != lit {
-            matched = false
-            break
-          }
-        Param(name) => params_map[name] = decoded_segs[i]
-        Wildcard => {
-          let rest : Array[String] = []
-          for j in i..<decoded_segs.length() {
-            rest.push(decoded_segs[j])
-          }
-          params_map["*"] = rest.join("/")
+    match match_route_pattern(route, decoded_segs) {
+      Some(params_map) => {
+        let mr : MatchedRoute = { tag_name, params_map, search_str, hash_str, }
+        match (self.decode)(mr) {
+          Some(r) => return (Some(r), false)
+          None => ()
         }
       }
-    }
-    if matched {
-      let mr : MatchedRoute = { tag_name, params_map, search_str, hash_str, }
-      match (self.decode)(mr) {
-        Some(r) => return Some(r)
-        None => ()
-      }
+      None => ()
     }
   }
   match catch_all_entry {
@@ -392,14 +795,95 @@ pub fn[R] TypedRoutes::parse(self : TypedRoutes[R], url : String) -> R? {
       let params_map : Map[String, String] = Map([])
       params_map["*"] = decoded_segs.join("/")
       let mr : MatchedRoute = { tag_name, params_map, search_str, hash_str, }
-      (self.decode)(mr)
+      ((self.decode)(mr), true)
     }
-    None => None
+    None => (None, false)
+  }
+}
+
+///|
+/// Parse a URL path/query/hash string into `R?`.
+/// Decodes percent-escaped path segments; malformed percent-escapes or malformed search escapes
+/// route directly to a declared `"/*"` catch-all route (preserving raw segments in `params["*"]`),
+/// or return `None` when no catch-all route is declared (`#11215`, `#11422`).
+/// Rejects empty, `.`, and `..` path parameters (`#11626`) and resolves declared redirects.
+pub fn[R] TypedRoutes::parse(self : TypedRoutes[R], url : String) -> R? {
+  self.parse_internal(url, 4).0
+}
+
+///|
+/// Resolve a raw HTTP request URL into `Matched(route~, status~)` (200 or 404 for catch-all),
+/// `Redirect(location~, status~)` (301/302 for explicit redirects or trailing-slash normalization), or `NotFound`.
+pub fn[R] TypedRoutes::resolve_http(
+  self : TypedRoutes[R],
+  raw_url : String,
+) -> HttpRouteResolution[R] {
+  let (before_hash, hash_str) = match raw_url.find("#") {
+    Some(i) => (raw_url[:i].to_owned(), raw_url[i + 1:].to_owned())
+    None => (raw_url, "")
+  }
+  let (raw_path, search_str) = match before_hash.find("?") {
+    Some(i) => (before_hash[:i].to_owned(), before_hash[i + 1:].to_owned())
+    None => (before_hash, "")
+  }
+  let raw_segs = split_path_segments(raw_url)
+  let decoded_segs : Array[String] = Array(capacity=raw_segs.length())
+  let mut malformed = false
+  for part in raw_segs {
+    match decode_uri_component_linear(part) {
+      Some(d) => decoded_segs.push(d)
+      None => {
+        malformed = true
+        decoded_segs.push(part)
+      }
+    }
+  }
+  if search_str != "" && parse_search_params(search_str) is None {
+    malformed = true
+  }
+  if !malformed {
+    for redir in self.redirects {
+      match match_route_pattern(redir.from_route, decoded_segs) {
+        Some(params_map) => {
+          let mr : MatchedRoute = {
+            tag_name: "",
+            params_map,
+            search_str,
+            hash_str,
+          }
+          let location = (redir.to_fn)(mr)
+          return Redirect(location~, status=redir.status_code)
+        }
+        None => ()
+      }
+    }
+    if raw_path.length() > 1 && raw_path.has_suffix("/") {
+      let mut trimmed_end = raw_path.length()
+      while trimmed_end > 1 && raw_path.unsafe_get(trimmed_end - 1) == '/' {
+        trimmed_end -= 1
+      }
+      let norm_path = raw_path[:trimmed_end].to_owned()
+      let norm_url = if search_str != "" {
+        norm_path + "?" + search_str
+      } else {
+        norm_path
+      }
+      let (norm_route, norm_is_ca) = self.parse_internal(norm_url, 0)
+      if norm_route is Some(_) && !norm_is_ca {
+        return Redirect(location=norm_url, status=301)
+      }
+    }
+  }
+  match self.parse_internal(raw_url, 0) {
+    (Some(route), false) => Matched(route~, status=200)
+    (Some(route), true) => Matched(route~, status=404)
+    (None, _) => NotFound
   }
 }
 
 ///|
 /// Print a typed route `R` back into its canonical URL string.
+/// Aborts if any `:name` path parameter is empty, `.`, `..`, or unsafe (`#11626`).
 pub fn[R] TypedRoutes::print(self : TypedRoutes[R], route : R) -> String {
   let mr = (self.encode)(route)
   for pair in self.entries {
@@ -412,8 +896,19 @@ pub fn[R] TypedRoutes::print(self : TypedRoutes[R], route : R) -> String {
           buf.write_string("/")
           match rseg {
             Lit(lit) => buf.write_string(lit)
-            Param(name) =>
-              buf.write_string(mr.params_map.get(name).unwrap_or(""))
+            Param(name) => {
+              let val = mr.params_map.get(name).unwrap_or("")
+              if !is_safe_path_segment(val) {
+                abort(
+                  "TypedRoutes::print: invalid path param '" +
+                  name +
+                  "' value '" +
+                  val +
+                  "'",
+                )
+              }
+              buf.write_string(val)
+            }
             Wildcard => buf.write_string(mr.params_map.get("*").unwrap_or(""))
           }
         }
@@ -436,6 +931,56 @@ pub fn[R] TypedRoutes::print(self : TypedRoutes[R], route : R) -> String {
 /// Print a typed route `R` to its URL path string (alias for `TypedRoutes::print`, matching upstream `Route.href`).
 pub fn[R] TypedRoutes::href(self : TypedRoutes[R], route : R) -> String {
   self.print(route)
+}
+
+///|
+/// Patch query search parameters on the active route (`Some(v)` sets, `None` deletes),
+/// preserving undeclared parameters and throttling browser `history.replaceState` (`Router.patchSearch`).
+pub fn[R] TypedRoutes::patch_search(
+  self : TypedRoutes[R],
+  pairs : ArrayView[(String, String?)],
+  expected_path? : String,
+  history~ : String = "replace",
+  scroll~ : Bool = false,
+) -> IssuedCmd[PatchOutcome, NoEnv] {
+  ignore(self)
+  let json_pairs : Array[Json] = []
+  for pair in pairs {
+    let val_json : Json = match pair.1 {
+      Some(v) => Json::string(v)
+      None => Json::null()
+    }
+    json_pairs.push(Json::array([Json::string(pair.0), val_json]))
+  }
+  let obj : Map[String, Json] = Map([])
+  obj["pairs"] = Json::array(json_pairs)
+  obj["history"] = Json::string(history)
+  obj["scroll"] = Json::boolean(scroll)
+  IssuedCmd::host_effect(
+    kind="router_patch_search",
+    target=expected_path.unwrap_or(""),
+    arg=Json::object(obj).stringify(),
+    on_done=fn(res) {
+      match res {
+        "navigated" => Some(Navigated)
+        "blocked" => Some(Blocked)
+        "stale" => Some(Stale)
+        _ => Some(Blocked)
+      }
+    },
+  )
+}
+
+///|
+/// Patch query search parameters while guarding that the Router's current pathname still matches `route`.
+pub fn[R] TypedRoutes::patch_search_for(
+  self : TypedRoutes[R],
+  route : R,
+  pairs : ArrayView[(String, String?)],
+  history~ : String = "replace",
+  scroll~ : Bool = false,
+) -> IssuedCmd[PatchOutcome, NoEnv] {
+  self.patch_search(pairs, expected_path=self.print(route), history~, scroll~)
 }
 
 ///|
@@ -999,16 +1544,42 @@ pub fn FormValidator::field_view(
 }
 
 // ---------------------------------------------------------------------------
-// Document Head Entries
+// Document Head Entries & Component-Tree Folding (Head / HtmlHead)
 // ---------------------------------------------------------------------------
 
 ///|
 /// Declarative document `<head>` entry collected during SSR or mounted updates.
-#derive(Eq, Debug)
 pub(all) enum HeadEntry {
   Title(String)
+  TitleTemplate((String) -> String)
   Meta(name~ : String, content~ : String)
+  MetaProperty(property~ : String, content~ : String, key~ : String?)
+  MetaEx(
+    name~ : String?,
+    property~ : String?,
+    content~ : String,
+    key~ : String?,
+  )
   Link(rel~ : String, href~ : String)
+  LinkEx(
+    rel~ : String,
+    href~ : String,
+    as_~ : String?,
+    type_~ : String?,
+    media~ : String?,
+    crossorigin~ : String?,
+    sizes~ : String?,
+    hreflang~ : String?,
+    key~ : String?,
+  )
+  Style(css~ : String, key~ : String?)
+  JsonLd(value~ : Json, key~ : String?)
+  HtmlLang(String)
+  HtmlDir(String)
+  HtmlClass(String)
+  BodyClass(String)
+  HtmlData(String, String)
+  BodyData(String, String)
 }
 
 ///|
@@ -1018,13 +1589,712 @@ pub fn head_title(title : String) -> HeadEntry {
 }
 
 ///|
-/// Declare a `<meta name="..." content="...">` head entry.
-pub fn head_meta(name~ : String, content~ : String) -> HeadEntry {
-  Meta(name~, content~)
+/// Declare a title template wrapping descendant titles (`Head.titleTemplate`).
+pub fn head_title_template(apply : (String) -> String) -> HeadEntry {
+  TitleTemplate(apply)
+}
+
+///|
+/// Declare a `<meta name="..." content="...">` head entry (optionally keyed).
+pub fn head_meta(name~ : String, content~ : String, key? : String) -> HeadEntry {
+  match key {
+    Some(_) => MetaEx(name=Some(name), property=None, content~, key~)
+    None => Meta(name~, content~)
+  }
+}
+
+///|
+/// Declare a `<meta property="..." content="...">` head entry (e.g. `og:title`).
+pub fn head_meta_property(
+  property~ : String,
+  content~ : String,
+  key? : String,
+) -> HeadEntry {
+  MetaProperty(property~, content~, key~)
 }
 
 ///|
 /// Declare a `<link rel="..." href="...">` head entry.
 pub fn head_link(rel~ : String, href~ : String) -> HeadEntry {
   Link(rel~, href~)
+}
+
+///|
+/// Declare an extended `<link>` head entry with optional `as`, `type`, `media`, `crossorigin`, `sizes`, `hreflang`, and `key`.
+pub fn head_link_ex(
+  rel~ : String,
+  href~ : String,
+  as_? : String,
+  type_? : String,
+  media? : String,
+  crossorigin? : String,
+  sizes? : String,
+  hreflang? : String,
+  key? : String,
+) -> HeadEntry {
+  LinkEx(
+    rel~,
+    href~,
+    as_~,
+    type_~,
+    media~,
+    crossorigin~,
+    sizes~,
+    hreflang~,
+    key~,
+  )
+}
+
+///|
+/// Sanitize inline `<style>` CSS text: normalize CRLF/CR to LF, replace NUL with U+FFFD,
+/// and escape case-insensitive `</style` as `<\/style`.
+pub fn sanitize_head_style(css : String) -> String {
+  let norm = css
+    .replace_all(old="\r\n", new="\n")
+    .replace_all(old="\r", new="\n")
+    .replace_all(old="\u{0000}", new="\u{FFFD}")
+  let lower = norm.to_lower()
+  if !lower.contains("</style") {
+    return norm
+  }
+  let chars = norm.to_array()
+  let lchars = lower.to_array()
+  let n = chars.length()
+  let pat : Array[Char] = ['<', '/', 's', 't', 'y', 'l', 'e']
+  let buf = StringBuilder()
+  let mut i = 0
+  while i < n {
+    if i + 7 <= n {
+      let mut hit = true
+      for j in 0..<7 {
+        if lchars[i + j] != pat[j] {
+          hit = false
+          break
+        }
+      }
+      if hit {
+        buf.write_string("<\\/")
+        for j in 2..<7 {
+          buf.write_char(chars[i + j])
+        }
+        i += 7
+        continue
+      }
+    }
+    buf.write_char(chars[i])
+    i += 1
+  }
+  buf.to_string()
+}
+
+///|
+/// Declare an inline `<style>` head entry.
+pub fn head_style(css : String, key? : String) -> HeadEntry {
+  Style(css=sanitize_head_style(css), key~)
+}
+
+///|
+fn write_canonical_json(value : Json, buf : StringBuilder) -> Unit {
+  match value {
+    Object(map) => {
+      let keys : Array[String] = []
+      for k, _ in map {
+        keys.push(k)
+      }
+      keys.sort()
+      buf.write_char('{')
+      for i, k in keys {
+        if i > 0 {
+          buf.write_char(',')
+        }
+        buf.write_string(Json::string(k).stringify())
+        buf.write_char(':')
+        match map.get(k) {
+          Some(v) => write_canonical_json(v, buf)
+          None => buf.write_string("null")
+        }
+      }
+      buf.write_char('}')
+    }
+    Array(items) => {
+      buf.write_char('[')
+      for i, item in items {
+        if i > 0 {
+          buf.write_char(',')
+        }
+        write_canonical_json(item, buf)
+      }
+      buf.write_char(']')
+    }
+    _ => buf.write_string(value.stringify())
+  }
+}
+
+///|
+/// Canonicalize a `Json` value for `<script type="application/ld+json">`:
+/// sorts object keys recursively and escapes `<` as `\u003c` (`HtmlHead.canonicalJson`).
+pub fn canonical_json_ld(value : Json) -> String {
+  let buf = StringBuilder()
+  write_canonical_json(value, buf)
+  buf
+  .to_string()
+  .replace_all(old="<", new="\\u003c")
+  .replace_all(old="\u{2028}", new="\\u2028")
+  .replace_all(old="\u{2029}", new="\\u2029")
+}
+
+///|
+/// Declare a `<script type="application/ld+json">` head entry.
+pub fn head_json_ld(value : Json, key? : String) -> HeadEntry {
+  JsonLd(value~, key~)
+}
+
+///|
+/// Set `<html lang="...">`.
+pub fn head_html_lang(lang : String) -> HeadEntry {
+  HtmlLang(lang)
+}
+
+///|
+/// Set `<html dir="...">` (`"ltr"` or `"rtl"`).
+pub fn head_html_dir(dir : String) -> HeadEntry {
+  HtmlDir(dir)
+}
+
+///|
+/// Add whitespace-separated class tokens to `<html>`.
+pub fn head_html_class(tokens : String) -> HeadEntry {
+  HtmlClass(tokens)
+}
+
+///|
+/// Add whitespace-separated class tokens to `<body>`.
+pub fn head_body_class(tokens : String) -> HeadEntry {
+  BodyClass(tokens)
+}
+
+///|
+/// Set a `data-*` attribute on `<html>`.
+pub fn head_html_data(name : String, value : String) -> HeadEntry {
+  HtmlData(name, value)
+}
+
+///|
+/// Set a `data-*` attribute on `<body>`.
+pub fn head_body_data(name : String, value : String) -> HeadEntry {
+  BodyData(name, value)
+}
+
+///|
+/// Node in the component head tree collected before folding (`Head.Tree`).
+pub(all) struct HeadTreeNode {
+  path : String
+  entries : Array[HeadEntry]
+  children : Array[HeadTreeNode]
+}
+
+///|
+/// Folded `<meta>` entry inside `ResolvedHead`.
+#derive(Eq, Debug)
+pub(all) struct ResolvedMeta {
+  name : String?
+  property : String?
+  content : String
+  key : String?
+}
+
+///|
+/// Folded `<link>` entry inside `ResolvedHead`.
+#derive(Eq, Debug)
+pub(all) struct ResolvedLink {
+  rel : String
+  href : String
+  as_ : String?
+  type_ : String?
+  media : String?
+  crossorigin : String?
+  sizes : String?
+  hreflang : String?
+  key : String?
+}
+
+///|
+/// Folded `<style>` entry inside `ResolvedHead`.
+#derive(Eq, Debug)
+pub(all) struct ResolvedStyle {
+  css : String
+  key : String?
+}
+
+///|
+/// Folded JSON-LD entry inside `ResolvedHead`.
+#derive(Eq, Debug)
+pub(all) struct ResolvedJsonLd {
+  json : String
+  key : String?
+}
+
+///|
+/// Deterministic bottom-up folded `<head>` state across an active component tree (`HtmlHead`).
+#derive(Eq, Debug)
+pub(all) struct ResolvedHead {
+  title : String?
+  meta : Array[ResolvedMeta]
+  links : Array[ResolvedLink]
+  styles : Array[ResolvedStyle]
+  json_ld : Array[ResolvedJsonLd]
+  html_lang : String?
+  html_dir : String?
+  html_class : Array[String]
+  body_class : Array[String]
+  html_data : Map[String, String]
+  body_data : Map[String, String]
+}
+
+///|
+/// Return an empty `ResolvedHead`.
+pub fn ResolvedHead::empty() -> ResolvedHead {
+  {
+    title: None,
+    meta: [],
+    links: [],
+    styles: [],
+    json_ld: [],
+    html_lang: None,
+    html_dir: None,
+    html_class: [],
+    body_class: [],
+    html_data: Map([]),
+    body_data: Map([]),
+  }
+}
+
+///|
+/// Compute the deduplication identity of a `ResolvedMeta` (`HtmlHead.identity`).
+pub fn head_meta_identity(m : ResolvedMeta) -> String {
+  match m.key {
+    Some(k) => "meta key:" + k
+    None =>
+      match m.name {
+        Some(n) => "meta name:" + n
+        None =>
+          match m.property {
+            Some(p) => "meta property:" + p
+            None => "meta content:" + m.content
+          }
+      }
+  }
+}
+
+///|
+/// Compute the deduplication identity of a `ResolvedLink` (`HtmlHead.identity`).
+pub fn head_link_identity(l : ResolvedLink) -> String {
+  if l.rel.to_lower() == "canonical" {
+    "link canonical"
+  } else {
+    match l.key {
+      Some(k) => "link key:" + k
+      None => "link " + l.rel + " " + l.href
+    }
+  }
+}
+
+///|
+/// Compute the deduplication identity of a `ResolvedStyle` (`HtmlHead.identity`).
+pub fn head_style_identity(s : ResolvedStyle) -> String {
+  match s.key {
+    Some(k) => "style key:" + k
+    None => "style css:" + s.css
+  }
+}
+
+///|
+/// Compute the deduplication identity of a `ResolvedJsonLd` (`HtmlHead.identity`).
+pub fn head_json_ld_identity(j : ResolvedJsonLd) -> String {
+  match j.key {
+    Some(k) => "jsonld key:" + k
+    None => "jsonld " + j.json
+  }
+}
+
+///|
+fn is_ascii_data_suffix_char(ch : Char) -> Bool {
+  (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'
+}
+
+///|
+/// Return `true` when `name` is a lowercased `data-[a-z0-9_-]+` attribute excluding framework-reserved `data-mbt-head`.
+pub fn is_safe_data_attr_name(name : String) -> Bool {
+  match name.strip_prefix("data-") {
+    Some(suffix) => {
+      if suffix.is_empty() || name == "data-mbt-head" {
+        return false
+      }
+      for ch in suffix {
+        if !is_ascii_data_suffix_char(ch) {
+          return false
+        }
+      }
+      true
+    }
+    None => false
+  }
+}
+
+///|
+fn normalize_head_data_name(name : String) -> String? {
+  let raw_suffix = match name.to_lower().strip_prefix("data-") {
+    Some(s) => s.to_owned()
+    None => name.to_lower()
+  }
+  if raw_suffix.is_empty() {
+    return None
+  }
+  for ch in raw_suffix {
+    if !is_ascii_data_suffix_char(ch) {
+      return None
+    }
+  }
+  let full = "data-" + raw_suffix
+  if full == "data-mbt-head" {
+    None
+  } else {
+    Some(full)
+  }
+}
+
+///|
+fn push_head_class_tokens(
+  raw : String,
+  seen : Map[String, Bool],
+  out : Array[String],
+) -> Unit {
+  let buf = StringBuilder()
+  let flush = fn() {
+    let tok = buf.to_string()
+    buf.reset()
+    if tok != "" && !seen.contains(tok) {
+      seen[tok] = true
+      out.push(tok)
+    }
+  }
+  for ch in raw {
+    if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u{000C}' {
+      flush()
+    } else {
+      buf.write_char(ch)
+    }
+  }
+  flush()
+}
+
+///|
+fn upsert_meta(
+  items : Array[ResolvedMeta],
+  idx_map : Map[String, Int32],
+  m : ResolvedMeta,
+) -> Unit {
+  let id = head_meta_identity(m)
+  match idx_map.get(id) {
+    Some(idx) => items[idx] = m
+    None => {
+      idx_map[id] = items.length()
+      items.push(m)
+    }
+  }
+}
+
+///|
+fn upsert_link(
+  items : Array[ResolvedLink],
+  idx_map : Map[String, Int32],
+  l : ResolvedLink,
+) -> Unit {
+  let id = head_link_identity(l)
+  match idx_map.get(id) {
+    Some(idx) => items[idx] = l
+    None => {
+      idx_map[id] = items.length()
+      items.push(l)
+    }
+  }
+}
+
+///|
+fn upsert_style(
+  items : Array[ResolvedStyle],
+  idx_map : Map[String, Int32],
+  s : ResolvedStyle,
+) -> Unit {
+  let id = head_style_identity(s)
+  match idx_map.get(id) {
+    Some(idx) => items[idx] = s
+    None => {
+      idx_map[id] = items.length()
+      items.push(s)
+    }
+  }
+}
+
+///|
+fn upsert_json_ld(
+  items : Array[ResolvedJsonLd],
+  idx_map : Map[String, Int32],
+  j : ResolvedJsonLd,
+) -> Unit {
+  let id = head_json_ld_identity(j)
+  match idx_map.get(id) {
+    Some(idx) => items[idx] = j
+    None => {
+      idx_map[id] = items.length()
+      items.push(j)
+    }
+  }
+}
+
+///|
+/// Deterministically fold a component `HeadTreeNode` bottom-up into a single `ResolvedHead`:
+/// - Child entries override ancestor entries; sibling children are ordered by `path`.
+/// - `TitleTemplate` wraps descendant titles outward (never its own instance's `Title`).
+/// - `Meta`/`Link`/`Style`/`JsonLd` deduplicate by identity; `HtmlClass`/`BodyClass` union preserving order.
+pub fn merge_head_tree(tree : HeadTreeNode) -> ResolvedHead {
+  let sorted_children = tree.children.copy()
+  sorted_children.sort_by(fn(a, b) { a.path.compare(b.path) })
+  let folded_children : Array[ResolvedHead] = Array(
+    capacity=sorted_children.length(),
+  )
+  for c in sorted_children {
+    folded_children.push(merge_head_tree(c))
+  }
+  let mut own_title : String? = None
+  let mut template : ((String) -> String)? = None
+  let meta : Array[ResolvedMeta] = []
+  let meta_idx : Map[String, Int32] = Map([])
+  let links : Array[ResolvedLink] = []
+  let link_idx : Map[String, Int32] = Map([])
+  let styles : Array[ResolvedStyle] = []
+  let style_idx : Map[String, Int32] = Map([])
+  let json_ld : Array[ResolvedJsonLd] = []
+  let json_ld_idx : Map[String, Int32] = Map([])
+  let mut html_lang : String? = None
+  let mut html_dir : String? = None
+  let html_class_seen : Map[String, Bool] = Map([])
+  let html_class : Array[String] = []
+  let body_class_seen : Map[String, Bool] = Map([])
+  let body_class : Array[String] = []
+  let html_data : Map[String, String] = Map([])
+  let body_data : Map[String, String] = Map([])
+  for entry in tree.entries {
+    match entry {
+      Title(t) => own_title = Some(t)
+      TitleTemplate(f) => template = Some(f)
+      Meta(name~, content~) =>
+        upsert_meta(meta, meta_idx, {
+          name: Some(name),
+          property: None,
+          content,
+          key: None,
+        })
+      MetaProperty(property~, content~, key~) =>
+        upsert_meta(meta, meta_idx, {
+          name: None,
+          property: Some(property),
+          content,
+          key,
+        })
+      MetaEx(name~, property~, content~, key~) =>
+        upsert_meta(meta, meta_idx, { name, property, content, key, })
+      Link(rel~, href~) =>
+        upsert_link(links, link_idx, {
+          rel,
+          href,
+          as_: None,
+          type_: None,
+          media: None,
+          crossorigin: None,
+          sizes: None,
+          hreflang: None,
+          key: None,
+        })
+      LinkEx(
+        rel~,
+        href~,
+        as_~,
+        type_~,
+        media~,
+        crossorigin~,
+        sizes~,
+        hreflang~,
+        key~,
+      ) =>
+        upsert_link(links, link_idx, {
+          rel,
+          href,
+          as_,
+          type_,
+          media,
+          crossorigin,
+          sizes,
+          hreflang,
+          key,
+        })
+      Style(css~, key~) =>
+        upsert_style(styles, style_idx, { css: sanitize_head_style(css), key, })
+      JsonLd(value~, key~) =>
+        upsert_json_ld(json_ld, json_ld_idx, {
+          json: canonical_json_ld(value),
+          key,
+        })
+      HtmlLang(l) => html_lang = Some(l)
+      HtmlDir(d) => html_dir = Some(d)
+      HtmlClass(tokens) =>
+        push_head_class_tokens(tokens, html_class_seen, html_class)
+      BodyClass(tokens) =>
+        push_head_class_tokens(tokens, body_class_seen, body_class)
+      HtmlData(k, v) =>
+        match normalize_head_data_name(k) {
+          Some(dk) => html_data[dk] = v
+          None => ()
+        }
+      BodyData(k, v) =>
+        match normalize_head_data_name(k) {
+          Some(dk) => body_data[dk] = v
+          None => ()
+        }
+    }
+  }
+  let mut below_title : String? = None
+  for child in folded_children {
+    if child.title is Some(_) {
+      below_title = child.title
+    }
+    for m in child.meta {
+      upsert_meta(meta, meta_idx, m)
+    }
+    for l in child.links {
+      upsert_link(links, link_idx, l)
+    }
+    for s in child.styles {
+      upsert_style(styles, style_idx, s)
+    }
+    for j in child.json_ld {
+      upsert_json_ld(json_ld, json_ld_idx, j)
+    }
+    if child.html_lang is Some(_) {
+      html_lang = child.html_lang
+    }
+    if child.html_dir is Some(_) {
+      html_dir = child.html_dir
+    }
+    for tok in child.html_class {
+      if !html_class_seen.contains(tok) {
+        html_class_seen[tok] = true
+        html_class.push(tok)
+      }
+    }
+    for tok in child.body_class {
+      if !body_class_seen.contains(tok) {
+        body_class_seen[tok] = true
+        body_class.push(tok)
+      }
+    }
+    for k, v in child.html_data {
+      html_data[k] = v
+    }
+    for k, v in child.body_data {
+      body_data[k] = v
+    }
+  }
+  let resolved_title = match below_title {
+    Some(bt) =>
+      match template {
+        Some(f) => Some(f(bt))
+        None => Some(bt)
+      }
+    None => own_title
+  }
+  {
+    title: resolved_title,
+    meta,
+    links,
+    styles,
+    json_ld,
+    html_lang,
+    html_dir,
+    html_class,
+    body_class,
+    html_data,
+    body_data,
+  }
+}
+
+///|
+/// Apply top-level `HeadEntry` overrides (e.g. from `render_to_html(..., head=[...])`)
+/// on top of a folded component-tree `ResolvedHead`.
+pub fn merge_head_overrides(
+  base : ResolvedHead,
+  overrides : ArrayView[HeadEntry],
+) -> ResolvedHead {
+  if overrides.is_empty() {
+    return base
+  }
+  let base_entries : Array[HeadEntry] = []
+  match base.title {
+    Some(t) => base_entries.push(Title(t))
+    None => ()
+  }
+  for m in base.meta {
+    base_entries.push(
+      MetaEx(name=m.name, property=m.property, content=m.content, key=m.key),
+    )
+  }
+  for l in base.links {
+    base_entries.push(
+      LinkEx(
+        rel=l.rel,
+        href=l.href,
+        as_=l.as_,
+        type_=l.type_,
+        media=l.media,
+        crossorigin=l.crossorigin,
+        sizes=l.sizes,
+        hreflang=l.hreflang,
+        key=l.key,
+      ),
+    )
+  }
+  for s in base.styles {
+    base_entries.push(Style(css=s.css, key=s.key))
+  }
+  for j in base.json_ld {
+    let parsed_j : Json = @json.parse(j.json) catch { _ => Json::null() }
+    base_entries.push(JsonLd(value=parsed_j, key=j.key))
+  }
+  match base.html_lang {
+    Some(l) => base_entries.push(HtmlLang(l))
+    None => ()
+  }
+  match base.html_dir {
+    Some(d) => base_entries.push(HtmlDir(d))
+    None => ()
+  }
+  if !base.html_class.is_empty() {
+    base_entries.push(HtmlClass(base.html_class.join(" ")))
+  }
+  if !base.body_class.is_empty() {
+    base_entries.push(BodyClass(base.body_class.join(" ")))
+  }
+  for k, v in base.html_data {
+    base_entries.push(HtmlData(k, v))
+  }
+  for k, v in base.body_data {
+    base_entries.push(BodyData(k, v))
+  }
+  merge_head_tree({
+    path: "",
+    entries: base_entries,
+    children: [
+      { path: "~override", entries: overrides.to_owned(), children: [], },
+    ],
+  })
 }

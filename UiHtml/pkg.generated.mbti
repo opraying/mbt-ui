@@ -30,7 +30,9 @@ pub fn[Props, Msg, R] button(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] code(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
-pub fn[Props, Model, Msg, R] component(String, init~ : (@Ui.InitCtx[Props, Model, Msg, R]) -> @Ui.UpdateStep[Model, Msg, R], update~ : (@Ui.UpdateCtx[Props, Model, Msg, R], Msg) -> @Ui.UpdateStep[Model, Msg, R], view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]], queries? : ArrayView[@Ui.CompQuery[Props, Model]], shares? : ArrayView[@Ui.SharedBinding[Model, Msg]], children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]], props_eq? : (Props, Props) -> Bool, model_codec? : @Ui.Codec[Model]) -> @Ui.UiComp[Props, Model, Msg, R]
+pub fn[Props, Model, Msg, R] component(String, init~ : (@Ui.InitCtx[Props, Model, Msg, R]) -> @Ui.UpdateStep[Model, Msg, R], update~ : (@Ui.UpdateCtx[Props, Model, Msg, R], Msg) -> @Ui.UpdateStep[Model, Msg, R], view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]], head? : (Model, Props) -> Array[@Ui.HeadEntry], head_with_reads? : (Model, Props, @Ui.SharedReads) -> Array[@Ui.HeadEntry], queries? : ArrayView[@Ui.CompQuery[Props, Model]], shares? : ArrayView[@Ui.SharedBinding[Model, Msg]], children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]], props_eq? : (Props, Props) -> Bool, model_codec? : @Ui.Codec[Model], props_codec? : @Ui.Codec[Props]) -> @Ui.UiComp[Props, Model, Msg, R]
+
+pub fn[Props] decode_hydration_props(@json.Json, @Ui.Codec[Props]) -> Props?
 
 pub fn[Props, Msg, R] details(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
@@ -38,7 +40,7 @@ pub fn[Props, Msg, R] dialog(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] div(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
-pub fn[Props, Model, Msg, Ev, R] emit_component(String, init~ : (@Ui.EmitInitCtx[Props, Model, Msg, Ev, R]) -> @Ui.EmitStep[Model, Msg, Ev, R], update~ : (@Ui.EmitUpdateCtx[Props, Model, Msg, Ev, R], Msg) -> @Ui.EmitStep[Model, Msg, Ev, R], view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]], queries? : ArrayView[@Ui.CompQuery[Props, Model]], shares? : ArrayView[@Ui.SharedBinding[Model, Msg]], children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]], props_eq? : (Props, Props) -> Bool, model_codec? : @Ui.Codec[Model]) -> @Ui.UiEmitComp[Props, Model, Msg, Ev, R]
+pub fn[Props, Model, Msg, Ev, R] emit_component(String, init~ : (@Ui.EmitInitCtx[Props, Model, Msg, Ev, R]) -> @Ui.EmitStep[Model, Msg, Ev, R], update~ : (@Ui.EmitUpdateCtx[Props, Model, Msg, Ev, R], Msg) -> @Ui.EmitStep[Model, Msg, Ev, R], view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R], subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]], head? : (Model, Props) -> Array[@Ui.HeadEntry], head_with_reads? : (Model, Props, @Ui.SharedReads) -> Array[@Ui.HeadEntry], queries? : ArrayView[@Ui.CompQuery[Props, Model]], shares? : ArrayView[@Ui.SharedBinding[Model, Msg]], children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]], props_eq? : (Props, Props) -> Bool, model_codec? : @Ui.Codec[Model]) -> @Ui.UiEmitComp[Props, Model, Msg, Ev, R]
 
 pub fn escape_html_attr(String) -> String
 
@@ -98,6 +100,8 @@ pub fn[Props, Msg, R] p(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn parse_hydration_state(String) -> @json.Json raise @json.ParseError
 
+pub fn parse_markdown_frontmatter(String) -> MarkdownWithFrontmatter
+
 pub fn parse_markdown_lenient(String) -> LenientParsed
 
 pub fn parse_rect_wire(String) -> Rect?
@@ -106,13 +110,19 @@ pub fn[Props, Msg, R] path(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Props, Msg, R] pre(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
+pub fn render_body_attrs(@Ui.ResolvedHead) -> String
+
 pub fn render_head_entries(ArrayView[@Ui.HeadEntry]) -> String
+
+pub fn render_html_attrs(@Ui.ResolvedHead) -> String
 
 pub fn render_node_to_html(@Ui.RenderedNode) -> String
 
-pub async fn[Props, Model, Msg] render_to_html(@Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, head? : ArrayView[@Ui.HeadEntry], url? : String) -> SsrResult[Model]
+pub fn render_resolved_head(@Ui.ResolvedHead) -> String
 
-pub fn[Props, Model, Msg] render_to_html_sync(@Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, head? : ArrayView[@Ui.HeadEntry], url? : String) -> SsrResult[Model]
+pub async fn[Props, Model, Msg] render_to_html(@Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, head? : ArrayView[@Ui.HeadEntry], url? : String, budget_ms? : Int32, is_static? : Bool, key? : String, include_props? : Bool, props_codec? : @Ui.Codec[Props]) -> SsrResult[Model]
+
+pub fn[Props, Model, Msg] render_to_html_sync(@Ui.UiComp[Props, Model, Msg, @Ui.NoEnv], Props, head? : ArrayView[@Ui.HeadEntry], url? : String, is_static? : Bool, key? : String, include_props? : Bool, props_codec? : @Ui.Codec[Props]) -> SsrResult[Model]
 
 pub fn[Props, Msg, R] section(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
@@ -186,6 +196,13 @@ pub(all) struct MarkdownProblem {
   message : String
 }
 
+pub struct MarkdownWithFrontmatter {
+  frontmatter : Map[String, String]
+  raw_frontmatter : String
+  body : String
+  parsed : LenientParsed
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Rect {
   x : Double
@@ -204,14 +221,18 @@ pub(all) struct SsrFailure {
 pub struct SsrResult[Model] {
   // private fields
 }
+pub fn[Model] SsrResult::body_attrs(Self[Model]) -> String
 pub fn[Model] SsrResult::document_html(Self[Model], root_id? : String, client_script_src? : String) -> String
 pub fn[Model] SsrResult::failures(Self[Model]) -> Array[SsrFailure]
 pub fn[Model] SsrResult::has_failures(Self[Model]) -> Bool
 pub fn[Model] SsrResult::head_html(Self[Model]) -> String
 pub fn[Model] SsrResult::html(Self[Model]) -> String
+pub fn[Model] SsrResult::html_attrs(Self[Model]) -> String
 pub fn[Model] SsrResult::hydration_script_tag(Self[Model], script_id? : String) -> String
 pub fn[Model] SsrResult::model(Self[Model]) -> Model
+pub fn[Model] SsrResult::resolved_head(Self[Model]) -> @Ui.ResolvedHead
 pub fn[Model] SsrResult::serialize_state(Self[Model]) -> String
+pub fn[Model] SsrResult::timed_out(Self[Model]) -> Bool
 
 // Type aliases
 

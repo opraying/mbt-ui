@@ -101,6 +101,7 @@ pub fn[Props, Model, Msg, R] Feature::to_layer(
       sync_subs_fn: inner.sync_subs_fn,
       export_models_fn: inner.export_models_fn,
       restore_models_fn: inner.restore_models_fn,
+      collect_head_fn: inner.collect_head_fn,
     }
   })
   Layer::single(FeatureHandler(self.id, mounter))
@@ -179,6 +180,7 @@ pub fn[Props, Model, Msg, Ev, R] Feature::to_emit_layer(
       sync_subs_fn: inner.sync_subs_fn,
       export_models_fn: inner.export_models_fn,
       restore_models_fn: inner.restore_models_fn,
+      collect_head_fn: inner.collect_head_fn,
     }
   })
   Layer::single(FeatureHandler(self.id, mounter))
@@ -207,6 +209,7 @@ fn make_fallback_instance(
     sync_subs_fn: () => (),
     export_models_fn: fn(_) { () },
     restore_models_fn: fn(_) { () },
+    collect_head_fn: fn() { { path: "", entries: [], children: [], } },
   }
 }
 
@@ -234,15 +237,57 @@ pub fn[Props, Msg, FProps, R] ViewCtx::feature(
     effective_key : String,
   ) -> ChildInstance {
     match rt.current_services.get_feature(feat_id) {
-      Some(mounter) =>
-        (mounter.mount)(p_dyn, emit_up, rt, parent_path, effective_key)
-      None =>
+      Some(mounter) => {
+        let inner = (mounter.mount)(
+          p_dyn, emit_up, rt, parent_path, effective_key,
+        )
+        let fpath = parent_path +
+          "/feature/" +
+          feat.name +
+          "[" +
+          effective_key +
+          "]"
+        if !rt.is_server_flag && rt.hydrated_deferred.contains(fpath) {
+          rt.hydrated_deferred.remove(fpath)
+          {
+            ..inner,
+            render_fn: () => {
+              let rendered = (inner.render_fn)()
+              RFragment([
+                make_comment_marker_node("$d:" + fpath),
+                rendered,
+                make_comment_marker_node("/$d:" + fpath),
+              ])
+            },
+          }
+        } else {
+          inner
+        }
+      }
+      None => {
+        let fpath = parent_path +
+          "/feature/" +
+          feat.name +
+          "[" +
+          effective_key +
+          "]"
         make_fallback_instance(() => {
-          match fallback {
+          let fb_rendered = match fallback {
             Some(fb) => render_static_vnode(fb().raw)
             None => REmpty
           }
+          if rt.is_server_flag {
+            rt.record_deferred_path(fpath)
+            RFragment([
+              make_comment_marker_node("$d:" + fpath),
+              fb_rendered,
+              make_comment_marker_node("/$d:" + fpath),
+            ])
+          } else {
+            fb_rendered
+          }
         })
+      }
     }
   }
   {
@@ -286,15 +331,57 @@ pub fn[Props, Msg, FProps, FEv, R] ViewCtx::feature_on(
     effective_key : String,
   ) -> ChildInstance {
     match rt.current_services.get_feature(feat_id) {
-      Some(mounter) =>
-        (mounter.mount)(p_dyn, emit_up, rt, parent_path, effective_key)
-      None =>
+      Some(mounter) => {
+        let inner = (mounter.mount)(
+          p_dyn, emit_up, rt, parent_path, effective_key,
+        )
+        let fpath = parent_path +
+          "/feature/" +
+          feat.name +
+          "[" +
+          effective_key +
+          "]"
+        if !rt.is_server_flag && rt.hydrated_deferred.contains(fpath) {
+          rt.hydrated_deferred.remove(fpath)
+          {
+            ..inner,
+            render_fn: () => {
+              let rendered = (inner.render_fn)()
+              RFragment([
+                make_comment_marker_node("$d:" + fpath),
+                rendered,
+                make_comment_marker_node("/$d:" + fpath),
+              ])
+            },
+          }
+        } else {
+          inner
+        }
+      }
+      None => {
+        let fpath = parent_path +
+          "/feature/" +
+          feat.name +
+          "[" +
+          effective_key +
+          "]"
         make_fallback_instance(() => {
-          match fallback {
+          let fb_rendered = match fallback {
             Some(fb) => render_static_vnode(fb().raw)
             None => REmpty
           }
+          if rt.is_server_flag {
+            rt.record_deferred_path(fpath)
+            RFragment([
+              make_comment_marker_node("$d:" + fpath),
+              fb_rendered,
+              make_comment_marker_node("/$d:" + fpath),
+            ])
+          } else {
+            fb_rendered
+          }
         })
+      }
     }
   }
   {
@@ -341,5 +428,6 @@ fn[Msg] render_static_vnode(node : VNode[Msg]) -> RenderedNode {
         Some(fb) => render_static_vnode(fb)
         None => REmpty
       }
+    ClientOnly(fallback~, ..) => render_static_vnode(fallback)
   }
 }

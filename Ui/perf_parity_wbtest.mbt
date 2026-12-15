@@ -83,6 +83,7 @@ fn ref_collect_vnode_text(node : VNode[Unit], buf : StringBuilder) -> Unit {
         Some(fb) => ref_collect_vnode_text(fb, buf)
         None => ()
       }
+    ClientOnly(child~, ..) => ref_collect_vnode_text(child, buf)
   }
 }
 

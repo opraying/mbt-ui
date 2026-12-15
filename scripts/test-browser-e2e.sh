@@ -43,7 +43,7 @@ export PATH="${HOME}/.moon/bin:${PATH}"
 if [[ -z "${MOON_HOME:-}" && -d "${ROOT}/../../mbt-platforms/local-registry/moon-home" ]]; then
   export MOON_HOME="$(cd "${ROOT}/../../mbt-platforms/local-registry/moon-home" && pwd)"
 fi
-unset MOON_REGISTRY_API MOONCAKES_REGISTRY
+unset MOON_WORK MOON_REGISTRY_API MOONCAKES_REGISTRY
 
 PW_CORE_DIR=""
 if [[ -d "${ROOT}/../mbt-playwright/node_modules/playwright-core" ]]; then
@@ -103,10 +103,17 @@ if [[ -z "${VERSION}" ]]; then
   exit 1
 fi
 
+JS_SPEC="opraying/js@0.2.3"
+cand_js="$(sed -n 's/.*"\(opraying\/js@[^"]*\)".*/\1/p' moon.mod | head -1)"
+[[ -n "${cand_js}" ]] && JS_SPEC="${cand_js}"
+
 EFFECT_SPEC="opraying/effect@0.7.2"
+PW_SPEC="opraying/playwright@0.4.1"
 if [[ -f "${ROOT}/../mbt-playwright/moon.mod" ]]; then
   cand="$(sed -n 's/.*"\(opraying\/effect@[^"]*\)".*/\1/p' "${ROOT}/../mbt-playwright/moon.mod" | head -1)"
   [[ -n "${cand}" ]] && EFFECT_SPEC="${cand}"
+  cand_pw="$(sed -n 's/^version *= *"\([^"]*\)".*/opraying\/playwright@\1/p' "${ROOT}/../mbt-playwright/moon.mod" | head -1)"
+  [[ -n "${cand_pw}" ]] && PW_SPEC="${cand_pw}"
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mbt-ui-browser-e2e.XXXXXX")"
@@ -130,7 +137,7 @@ SDK="ui-${VERSION}"
 tar -xzf "${TARBALL}" -C "${WORK}"
 
 APP_WS="${WORK}/app-ws"
-mkdir -p "${APP_WS}/e2e-app/shared" "${APP_WS}/e2e-app/ssr" "${APP_WS}/e2e-app/client" "${APP_WS}/e2e-app/router_client" "${WORK}/www"
+mkdir -p "${APP_WS}/e2e-app/shared" "${APP_WS}/e2e-app/ssr" "${APP_WS}/e2e-app/client" "${APP_WS}/e2e-app/router_client" "${APP_WS}/e2e-app/wave1_shared" "${APP_WS}/e2e-app/wave1_ssr" "${APP_WS}/e2e-app/wave1_client" "${WORK}/www"
 
 cat > "${APP_WS}/moon.work" <<EOF
 members = [
@@ -144,7 +151,7 @@ name = "demo/e2e_app"
 version = "0.1.0"
 import {
   "opraying/ui@${VERSION}",
-  "opraying/js@0.2.0",
+  "${JS_SPEC}",
 }
 preferred_target = "js"
 supported_targets = "native+js"
@@ -461,14 +468,16 @@ extern "js" fn mark_router_booted() -> Unit =
 
 ///|
 enum DemoRoute {
-  Home
-  Item(String)
+  Home(String, String)
+  Item(String, String, String)
 }
 
 ///|
 enum RouterMsg {
   RouteChanged(DemoRoute)
   GoTo99
+  PatchSearch
+  PatchDone
 }
 
 ///|
@@ -479,11 +488,13 @@ fn main {
       ("item", @Ui.UiRoute::make("/items/:id")),
     ],
     decode=fn(m) {
+      let q = m.search_param("q").unwrap_or("")
+      let tags = m.search_params_all("tag").join(",")
       match m.tag() {
-        "home" => Some(Home)
+        "home" => Some(Home(q, tags))
         "item" =>
           match m.param("id") {
-            Some(id) => Some(Item(id))
+            Some(id) => Some(Item(id, q, tags))
             None => None
           }
         _ => None
@@ -491,8 +502,8 @@ fn main {
     },
     encode=fn(r) {
       match r {
-        Home => @Ui.MatchedRoute::make("home")
-        Item(id) => @Ui.MatchedRoute::make("item", params=[("id", id)])
+        Home(_, _) => @Ui.MatchedRoute::make("home")
+        Item(id, _, _) => @Ui.MatchedRoute::make("item", params=[("id", id)])
       }
     },
   )
@@ -505,22 +516,36 @@ fn main {
         GoTo99 =>
           ctx
           .set(ctx.model())
-          .run_one(@Ui.router_push_cmd(routes.print(Item("99"))))
+          .run_one(@Ui.router_push_cmd(routes.print(Item("99", "", ""))))
+        PatchSearch =>
+          ctx
+          .set(ctx.model())
+          .run_one(
+            routes
+            .patch_search([("q", Some("wave1")), ("tag", None)])
+            .map(fn(_) { PatchDone }),
+          )
+        PatchDone => ctx.set(ctx.model())
       }
     },
     subscriptions=fn(_, _) {
       [routes.subscription(fn(r) { RouteChanged(r) }, key="demo/router")]
     },
     view=fn(h, r) {
-      let label = match r {
-        Home => "Home"
-        Item(id) => "Item:" + id
+      let (label, q, tags) = match r {
+        Home(q, tags) => ("Home", q, tags)
+        Item(id, q, tags) => ("Item:" + id, q, tags)
       }
       @UiHtml.div(h).children([
         @UiHtml.p(h).id("route-label").text_child(label),
+        @UiHtml.span(h).id("search-readout").text_child("q=" + q + ";tags=" + tags),
+        @UiHtml.button(h)
+        .id("patch-search-btn")
+        .on_click(PatchSearch)
+        .text_child("PatchSearch"),
         @UiHtml.a(h)
         .id("link-item-7")
-        .attr("href", routes.print(Item("7")))
+        .attr("href", routes.print(Item("7", "", "")))
         .text_child("Item 7"),
         @UiHtml.button(h)
         .id("push-item-99")
@@ -530,7 +555,7 @@ fn main {
     },
   )
   let doc = @Window.document() catch { _ => abort("no document") }
-  let init_route = routes.parse(@UiDom.current_browser_url()).unwrap_or(Home)
+  let init_route = routes.parse(@UiDom.current_browser_url()).unwrap_or(Home("", ""))
   ignore(@UiDom.mount_by_id(doc, "app", comp, init_route) catch {
     err => abort("router mount failed: \{err}")
   })
@@ -538,15 +563,211 @@ fn main {
 }
 EOF
 
+cat > "${APP_WS}/e2e-app/wave1_shared/moon.pkg" <<'EOF'
+import {
+  "moonbitlang/core/json",
+  "opraying/ui/Ui",
+  "opraying/ui/UiHtml",
+}
+
+supported_targets = "native+js"
+EOF
+
+cat > "${APP_WS}/e2e-app/wave1_shared/app.mbt" <<'EOF'
+///|
+#derive(Eq, Debug, ToJson, @json.FromJson)
+pub struct Wave1E2EModel {
+  title_ver : Int32
+  pre_val : String
+  ime_val : String
+}
+
+///|
+pub(all) enum Wave1E2EMsg {
+  BumpTitle
+  SetPre(String)
+  SetIme(String)
+}
+
+///|
+pub(all) suberror Wave1E2EErr {
+  Failed(String)
+}
+
+///|
+pub struct Wave1E2EBundle {
+  fetches : Ref[Int32]
+  comp : @Ui.UiComp[Unit, Wave1E2EModel, Wave1E2EMsg, @Ui.NoEnv]
+}
+
+///|
+pub fn make_wave1_app() -> Wave1E2EBundle {
+  let fetches = Ref(0)
+  let client_only_q : @Ui.BoundQuery[Unit, String, Wave1E2EErr] = @Ui.BoundQuery::make_sync(
+    "w1/client-data",
+    server=false,
+    _ => {
+      if false {
+        raise Failed("never")
+      }
+      fetches.val += 1
+      "ClientQuery:" + fetches.val.to_string()
+    },
+    value_codec=@Ui.Codec::json(),
+  )
+  let co_slot = client_only_q.slot("co", fn(_, _) { Some(()) })
+  let head_child : @Ui.UiComp[Int32, Unit, Unit, @Ui.NoEnv] = @UiHtml.component(
+    "Wave1HeadChild",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, _) { ctx.set(()) },
+    head=fn(_, ver : Int32) {
+      let s = ver.to_string()
+      [
+        @Ui.head_title("PageV" + s),
+        @Ui.head_meta_property(property="og:title", content="Wave1OG:" + s),
+        @Ui.head_json_ld(
+          Json::object({
+            "wave": Json::number(1.0),
+            "ver": Json::number(ver.to_double()),
+          }),
+          key="w1-ld",
+        ),
+      ]
+    },
+    view=fn(h, _) { @UiHtml.span(h).id("w1-child-ok").text_child("ok") },
+  )
+  let comp : @Ui.UiComp[Unit, Wave1E2EModel, Wave1E2EMsg, @Ui.NoEnv] = @UiHtml.component(
+    "Wave1BrowserE2E",
+    model_codec=@Ui.Codec::json(),
+    queries=[co_slot.decl()],
+    init=fn(ctx) { ctx.set({ title_ver: 1, pre_val: "ssr-init", ime_val: "" }) },
+    update=fn(ctx, msg) {
+      let st = ctx.model()
+      match msg {
+        BumpTitle => ctx.set({ ..st, title_ver: st.title_ver + 1 })
+        SetPre(v) => ctx.set({ ..st, pre_val: v })
+        SetIme(v) => ctx.set({ ..st, ime_val: v.to_upper() })
+      }
+    },
+    head=fn(_, _) {
+      [
+        @Ui.head_title("RootFallback"),
+        @Ui.head_title_template(fn(t) { t + " | Wave1" }),
+      ]
+    },
+    view=fn(h, st) {
+      let co_txt = match co_slot.read(h).view() {
+        @Ui.Success(v) => v
+        _ => "Unfetched"
+      }
+      @UiHtml.div(h)
+      .id("w1-root")
+      .children([
+        h.child(head_child, st.title_ver),
+        @UiHtml.input(h)
+        .id("pre-input")
+        .prop_str("value", st.pre_val)
+        .on_input(fn(v) { SetPre(v) })
+        .to_node(),
+        @UiHtml.span(h).id("pre-echo").text_child(st.pre_val),
+        @UiHtml.input(h)
+        .id("ime-input")
+        .prop_str("value", st.ime_val)
+        .on_input(fn(v) { SetIme(v) })
+        .to_node(),
+        @UiHtml.span(h).id("ime-echo").text_child(st.ime_val),
+        @UiHtml.button(h)
+        .id("bump-title")
+        .on_click(BumpTitle)
+        .text_child("BumpTitle"),
+        h.client_only(
+          fallback=@UiHtml.span(h).id("co-box").text_child("FallbackSSR"),
+          @UiHtml.div(h).id("co-box").text_child("HydratedClient:" + co_txt),
+        ),
+      ])
+    },
+  ).provide_query(client_only_q)
+  { fetches, comp }
+}
+EOF
+
+cat > "${APP_WS}/e2e-app/wave1_ssr/moon.pkg" <<'EOF'
+import {
+  "demo/e2e_app/wave1_shared",
+  "opraying/ui/UiHtml",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "native+js"
+EOF
+
+cat > "${APP_WS}/e2e-app/wave1_ssr/main.mbt" <<'EOF'
+///|
+fn main {
+  let bundle = @wave1_shared.make_wave1_app()
+  let ssr = @UiHtml.render_to_html_sync(bundle.comp, ())
+  let doc = "<!doctype html><html><head><meta charset=\"utf-8\">" +
+    ssr.head_html() +
+    "</head><body><div id=\"w1-app\">" +
+    ssr.html() +
+    "</div>" +
+    ssr.hydration_script_tag() +
+    "<script>" +
+    "window.__w1Root=document.getElementById('w1-root');" +
+    "window.__w1SsrTitle=document.title;" +
+    "window.__w1SsrOg=document.querySelector('meta[property=\"og:title\"]')?.getAttribute('content')||'';" +
+    "window.__w1SsrJsonLd=document.querySelector('script[type=\"application/ld+json\"]')?.textContent||'';" +
+    "window.__w1SsrHtml=document.getElementById('w1-app').innerHTML;" +
+    "window.__w1SsrFetches=" + bundle.fetches.val.to_string() + ";" +
+    "window.__w1Errors=[];" +
+    "window.addEventListener('error',e=>window.__w1Errors.push(String(e.message||e)));" +
+    "document.getElementById('pre-input').value='typed-before-boot';" +
+    "</script>" +
+    "<script type=\"module\" src=\"/wave1-client.js\"></script></body></html>"
+  println(doc)
+}
+EOF
+
+cat > "${APP_WS}/e2e-app/wave1_client/moon.pkg" <<'EOF'
+import {
+  "demo/e2e_app/wave1_shared",
+  "opraying/js/Window",
+  "opraying/ui/UiDom",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "js"
+EOF
+
+cat > "${APP_WS}/e2e-app/wave1_client/main.mbt" <<'EOF'
+///|
+extern "js" fn mark_wave1_booted(get_fetches : () -> Int32) -> Unit =
+  #| (getFetches) => { globalThis.__w1ClientFetches = getFetches; globalThis.__w1Booted = true; }
+
+///|
+fn main {
+  let bundle = @wave1_shared.make_wave1_app()
+  let doc = @Window.document() catch { _ => abort("no document") }
+  ignore(@UiDom.hydrate_by_id(doc, "w1-app", bundle.comp, ()) catch {
+    err => abort("wave1 hydrate failed: \{err}")
+  })
+  mark_wave1_booted(() => bundle.fetches.val)
+}
+EOF
+
 echo "==> building native SSR + zero-bundler JS clients (e2e-app)"
 (
   cd "${APP_WS}/e2e-app"
-  moon build ssr --target native --release
-  moon build client router_client --target js --release
+  moon build ssr wave1_ssr --target native --release
+  moon build client router_client wave1_client --target js --release
 )
 "${APP_WS}/_build/native/release/build/demo/e2e_app/ssr/ssr.exe" > "${WORK}/www/index.html"
+"${APP_WS}/_build/native/release/build/demo/e2e_app/wave1_ssr/wave1_ssr.exe" > "${WORK}/www/wave1.html"
 cp "${APP_WS}/_build/js/release/build/demo/e2e_app/client/client.js" "${WORK}/www/e2e-client.js"
 cp "${APP_WS}/_build/js/release/build/demo/e2e_app/router_client/router_client.js" "${WORK}/www/router-client.js"
+cp "${APP_WS}/_build/js/release/build/demo/e2e_app/wave1_client/wave1_client.js" "${WORK}/www/wave1-client.js"
 
 cat > "${WORK}/www/router.html" <<'EOF'
 <!doctype html><html><head><meta charset="utf-8"><title>Router E2E</title></head>
@@ -591,6 +812,11 @@ const srv = http.createServer((req, res) => {
     fs.createReadStream(path.join(www, "router.html")).pipe(res);
     return;
   }
+  if (urlPath === "/wave1") {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    fs.createReadStream(path.join(www, "wave1.html")).pipe(res);
+    return;
+  }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   fs.createReadStream(path.join(www, "index.html")).pipe(res);
 });
@@ -626,7 +852,7 @@ cat > "${PW_WS}/moon.mod" <<EOF
 name = "demo/pw_runner"
 version = "0.1.0"
 import {
-  "opraying/playwright@0.4.1",
+  "${PW_SPEC}",
   "${EFFECT_SPEC}",
 }
 preferred_target = "js"
@@ -656,6 +882,9 @@ let tasks_url : String = "http://127.0.0.1:${PORT}/tasks"
 
 ///|
 let router_url : String = "http://127.0.0.1:${PORT}/router"
+
+///|
+let wave1_url : String = "http://127.0.0.1:${PORT}/wave1"
 
 ///|
 let chrome_path : String = "${CHROME_BIN}"
@@ -847,12 +1076,21 @@ async fn main {
     )
     tasks.close().bind(g)
 
-    // 9. BrowserRouter: <a href> interception, router_push, and popstate go_back()
+    // 9. BrowserRouter: ?search parsing, patch_search, <a href> interception, router_push, and popstate go_back()
     let rpage = browser.new_page().bind(g)
-    ignore(rpage.goto(router_url).bind(g))
+    ignore(rpage.goto(router_url + "?q=moon&tag=a&tag=b").bind(g))
     rpage.wait_for_load_state().bind(g)
     rpage.wait_for_function("Boolean(globalThis.__mbtRouterBooted)", options=wait_opts).bind(g)
     rpage.locator("#route-label").expect_text("Home").bind(g)
+    rpage.locator("#search-readout").expect_text("q=moon;tags=a,b").bind(g)
+    rpage.locator("#patch-search-btn").click().bind(g)
+    rpage.wait_for_function("window.location.search === '?q=wave1'", options=wait_opts).bind(g)
+    rpage.locator("#search-readout").expect_text("q=wave1;tags=").bind(g)
+    assert_str_eq(
+      "router: no full page reload on patch_search",
+      rpage.evaluate_json("globalThis.__mbtRouterBootCount").bind(g),
+      "1",
+    )
     rpage.locator("#link-item-7").click().bind(g)
     rpage.wait_for_url("**/items/7").bind(g)
     rpage.locator("#route-label").expect_text("Item:7").bind(g)
@@ -873,6 +1111,84 @@ async fn main {
       "[]",
     )
     rpage.close().bind(g)
+
+    // 10. Wave 1 Browser E2E: Component Head SSR + Client Sync, client_only + server=false query, IME composition, Pre-hydration Edits (#11549)
+    let wpage = browser.new_page().bind(g)
+    ignore(wpage.goto(wave1_url).bind(g))
+    wpage.wait_for_load_state().bind(g)
+    wpage.wait_for_function("Boolean(globalThis.__w1Booted)", options=wait_opts).bind(g)
+
+    // 10a. Head SSR metadata + dynamic client title & og:title sync
+    assert_str_eq(
+      "wave1: SSR title rendered",
+      wpage.evaluate_json("window.__w1SsrTitle").bind(g),
+      "\"PageV1 | Wave1\"",
+    )
+    assert_str_eq(
+      "wave1: SSR og:title meta rendered",
+      wpage.evaluate_json("window.__w1SsrOg").bind(g),
+      "\"Wave1OG:1\"",
+    )
+    assert_str_eq(
+      "wave1: SSR JSON-LD rendered",
+      wpage.evaluate_json("JSON.parse(window.__w1SsrJsonLd).ver").bind(g),
+      "1",
+    )
+    wpage.locator("#bump-title").click().bind(g)
+    wpage.wait_for_function("document.title === 'PageV2 | Wave1'", options=wait_opts).bind(g)
+    assert_str_eq(
+      "wave1: dynamic client og:title updated",
+      wpage.evaluate_json("document.querySelector('meta[property=\"og:title\"]')?.getAttribute('content') || ''").bind(g),
+      "\"Wave1OG:2\"",
+    )
+
+    // 10b. client_only + server=false query: fallback in SSR HTML, replaced in-place by client query result
+    assert_str_eq(
+      "wave1: SSR server=false fetches == 0",
+      wpage.evaluate_json("window.__w1SsrFetches").bind(g),
+      "0",
+    )
+    assert_str_eq(
+      "wave1: SSR rendered FallbackSSR inside deferred marker",
+      wpage.evaluate_json("window.__w1SsrHtml.includes('FallbackSSR') && window.__w1SsrHtml.includes('<!--$d:') && !window.__w1SsrHtml.includes('ClientQuery:')").bind(g),
+      "true",
+    )
+    assert_str_eq(
+      "wave1: w1-root preserved in-place across client_only swap",
+      wpage.evaluate_json("window.__w1Root === document.getElementById('w1-root')").bind(g),
+      "true",
+    )
+    wpage.locator("#co-box").expect_text("HydratedClient:ClientQuery:1").bind(g)
+    assert_str_eq(
+      "wave1: client_only query ran once on client",
+      wpage.evaluate_json("globalThis.__w1ClientFetches()").bind(g),
+      "1",
+    )
+
+    // 10c. Pre-hydration user input preservation (#11549)
+    assert_str_eq(
+      "wave1: pre-hydration input value preserved in DOM",
+      wpage.evaluate_json("document.getElementById('pre-input').value").bind(g),
+      "\"typed-before-boot\"",
+    )
+    wpage.locator("#pre-echo").expect_text("typed-before-boot").bind(g)
+
+    // 10d. Controlled <input> IME composition protection (non-clobbered composition + selectionStart preserved)
+    let ime_during = wpage.evaluate_json(
+      "(() => { const el = document.getElementById('ime-input'); el.focus(); el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); el.value = 'ni'; el.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true })); return el.value + '|' + document.getElementById('ime-echo').textContent; })()"
+    ).bind(g)
+    // Even though controlled transform converts to_upper(), DOM input value remains lowercase 'ni' while composing!
+    assert_str_eq("wave1: IME composing value not clobbered by controlled transform", ime_during, "\"ni|NI\"")
+    let ime_after = wpage.evaluate_json(
+      "(() => { const el = document.getElementById('ime-input'); el.value = 'nihao'; el.setSelectionRange(2, 2); el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'nihao' })); return el.value + '|' + el.selectionStart + '|' + document.getElementById('ime-echo').textContent + '|' + (document.activeElement === el); })()"
+    ).bind(g)
+    assert_str_eq("wave1: IME compositionend finalized controlled transform & cursor", ime_after, "\"NIHAO|2|NIHAO|true\"")
+    assert_str_eq(
+      "wave1: no runtime errors",
+      wpage.evaluate_json("globalThis.__w1Errors").bind(g),
+      "[]",
+    )
+    wpage.close().bind(g)
   })
   try prog.provide_layer(layer) |> @Async.wait catch {
     err => abort("playwright browser e2e error: \{err}")

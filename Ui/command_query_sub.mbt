@@ -110,6 +110,7 @@ pub enum CmdPayload[Msg] {
 pub struct IssuedCmd[Msg, R] {
   priv payload : CmdPayload[Msg]
   priv skip_on_restore_flag : Bool
+  priv skip_on_server_flag : Bool
   priv phantom : R?
 }
 
@@ -118,13 +119,37 @@ pub struct IssuedCmd[Msg, R] {
 pub fn[Msg, R] IssuedCmd::skip_on_restore(
   self : IssuedCmd[Msg, R],
 ) -> IssuedCmd[Msg, R] {
-  { payload: self.payload, skip_on_restore_flag: true, phantom: self.phantom, }
+  {
+    payload: self.payload,
+    skip_on_restore_flag: true,
+    skip_on_server_flag: self.skip_on_server_flag,
+    phantom: self.phantom,
+  }
 }
 
 ///|
 /// Return `true` when this issued command is marked `skipOnRestore`.
 pub fn[Msg, R] IssuedCmd::is_skip_on_restore(self : IssuedCmd[Msg, R]) -> Bool {
   self.skip_on_restore_flag
+}
+
+///|
+/// Mark an issued command so server-side rendering explicitly skips it (`Command.skipOnServer`, `#11661`).
+pub fn[Msg, R] IssuedCmd::skip_on_server(
+  self : IssuedCmd[Msg, R],
+) -> IssuedCmd[Msg, R] {
+  {
+    payload: self.payload,
+    skip_on_restore_flag: self.skip_on_restore_flag,
+    skip_on_server_flag: true,
+    phantom: self.phantom,
+  }
+}
+
+///|
+/// Return `true` when this issued command is marked `skipOnServer`.
+pub fn[Msg, R] IssuedCmd::is_skip_on_server(self : IssuedCmd[Msg, R]) -> Bool {
+  self.skip_on_server_flag
 }
 
 ///|
@@ -138,6 +163,7 @@ pub fn[Msg, R] IssuedCmd::host_effect(
   {
     payload: HostEffect(kind~, target~, arg~, on_done~),
     skip_on_restore_flag: false,
+    skip_on_server_flag: false,
     phantom: None,
   }
 }
@@ -158,6 +184,7 @@ pub fn[Msg, R] IssuedCmd::relax(
   {
     payload: self.payload,
     skip_on_restore_flag: self.skip_on_restore_flag,
+    skip_on_server_flag: self.skip_on_server_flag,
     phantom: None,
   }
 }
@@ -218,6 +245,7 @@ pub fn[A, B, R] IssuedCmd::map(
   {
     payload: mapped,
     skip_on_restore_flag: self.skip_on_restore_flag,
+    skip_on_server_flag: self.skip_on_server_flag,
     phantom: self.phantom,
   }
 }
@@ -230,6 +258,7 @@ pub fn[Msg, R] cmd_succeed(msg : Msg) -> IssuedCmd[Msg, R] {
       msg
     }),
     skip_on_restore_flag: false,
+    skip_on_server_flag: false,
     phantom: None,
   }
 }
@@ -279,6 +308,7 @@ pub fn[Args, A, R] CmdDef::issue(
           f(args)
         }),
         skip_on_restore_flag: false,
+        skip_on_server_flag: false,
         phantom: self.phantom,
       }
     None =>
@@ -289,6 +319,7 @@ pub fn[Args, A, R] CmdDef::issue(
               f(args)
             }),
             skip_on_restore_flag: false,
+            skip_on_server_flag: false,
             phantom: self.phantom,
           }
         None => abort("CmdDef missing runner")
@@ -432,6 +463,7 @@ pub fn[Args, A, E, R, Msg] CmdService::issue_match(
       optimistic=opt,
     ),
     skip_on_restore_flag: false,
+    skip_on_server_flag: false,
     phantom: self.phantom,
   }
 }
@@ -501,6 +533,10 @@ pub fn query_cache_layer() -> Layer[NoEnv] {
 }
 
 ///|
+/// Sentinel `stale_time_ms` value indicating a Query never becomes stale on static SSR hydration (`"Infinity"`).
+pub const STALE_TIME_INFINITY : Int64 = -1L
+
+///|
 /// Internal descriptor for a declarative component query slot evaluated against `(Props, Model, SharedReads)`.
 pub struct CompQuery[Props, Model] {
   slot_name : String
@@ -508,6 +544,7 @@ pub struct CompQuery[Props, Model] {
   query_name : String
   stale_time_ms : Int64
   persist : Bool
+  server : Bool
   reactivity_keys : Array[String]
   args_fn : (Props, Model, SharedReads) -> (String, Dyn)?
   encode_value : ((Dyn) -> Json?)?
@@ -526,6 +563,7 @@ pub struct QueryKey[Args, A, E] {
   priv name : String
   priv stale_time_ms : Int64
   priv persist : Bool
+  priv server : Bool
   priv reactivity_keys : Array[String]
   priv args_slot : SlotKey[Args]
   priv ok_slot : SlotKey[A]
@@ -537,11 +575,13 @@ pub struct QueryKey[Args, A, E] {
 
 ///|
 /// Create a `QueryKey[Args, A, E]` whose `Args` are serialized via `ToJson` as cache keys.
+/// Set `server=false` to skip fetching during SSR and defer to client hydration (`#11630`).
 pub fn[Args : ToJson, A, E] QueryKey::make(
   name : String,
   stale_time_ms~ : Int64 = 0L,
   value_codec? : Codec[A],
   persist~ : Bool = false,
+  server~ : Bool = true,
   reactivity_keys~ : ArrayView[String] = [],
 ) -> QueryKey[Args, A, E] {
   {
@@ -549,6 +589,7 @@ pub fn[Args : ToJson, A, E] QueryKey::make(
     name,
     stale_time_ms,
     persist,
+    server,
     reactivity_keys: reactivity_keys.to_owned(),
     args_slot: SlotKey::new(),
     ok_slot: SlotKey::new(),
@@ -753,6 +794,7 @@ pub fn[Args, A, E, Props, Model] QueryKey::slot_with_reads(
     query_name: self.name,
     stale_time_ms: self.stale_time_ms,
     persist: self.persist,
+    server: self.server,
     reactivity_keys: self.reactivity_keys,
     args_fn: fn(p, m, reads) {
       match select_args(p, m, reads) {
@@ -830,6 +872,7 @@ pub fn[Args : ToJson, A, E : Error] BoundQuery::make(
   stale_time_ms~ : Int64 = 0L,
   value_codec? : Codec[A],
   persist~ : Bool = false,
+  server~ : Bool = true,
   reactivity_keys~ : ArrayView[String] = [],
 ) -> BoundQuery[Args, A, E] {
   let key : QueryKey[Args, A, E] = QueryKey::make(
@@ -837,6 +880,7 @@ pub fn[Args : ToJson, A, E : Error] BoundQuery::make(
     stale_time_ms~,
     value_codec?,
     persist~,
+    server~,
     reactivity_keys~,
   )
   let layer = key.to_layer(fetcher)
@@ -851,6 +895,7 @@ pub fn[Args : ToJson, A, E : Error] BoundQuery::make_sync(
   stale_time_ms~ : Int64 = 0L,
   value_codec? : Codec[A],
   persist~ : Bool = false,
+  server~ : Bool = true,
   reactivity_keys~ : ArrayView[String] = [],
 ) -> BoundQuery[Args, A, E] {
   let key : QueryKey[Args, A, E] = QueryKey::make(
@@ -858,6 +903,7 @@ pub fn[Args : ToJson, A, E : Error] BoundQuery::make_sync(
     stale_time_ms~,
     value_codec?,
     persist~,
+    server~,
     reactivity_keys~,
   )
   let layer = key.to_layer_sync(fetcher)
@@ -872,12 +918,14 @@ pub fn[Args : ToJson, A, E] BoundQuery::make_stream(
   initial? : A,
   value_codec? : Codec[A],
   persist~ : Bool = false,
+  server~ : Bool = true,
   reactivity_keys~ : ArrayView[String] = [],
 ) -> BoundQuery[Args, A, E] {
   let key : QueryKey[Args, A, E] = QueryKey::make(
     name,
     value_codec?,
     persist~,
+    server~,
     reactivity_keys~,
   )
   let layer = key.to_stream_layer(subscribe, initial?)
@@ -892,6 +940,7 @@ pub fn[Args : ToJson, A, E] BoundQuery::from_pubsub(
   initial? : A,
   value_codec? : Codec[A],
   persist~ : Bool = false,
+  server~ : Bool = true,
   reactivity_keys~ : ArrayView[String] = [],
 ) -> BoundQuery[Args, A, E] {
   BoundQuery::make_stream(
@@ -900,6 +949,7 @@ pub fn[Args : ToJson, A, E] BoundQuery::from_pubsub(
     initial?,
     value_codec?,
     persist~,
+    server~,
     reactivity_keys~,
   )
 }

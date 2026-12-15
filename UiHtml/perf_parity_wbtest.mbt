@@ -37,16 +37,34 @@ fn ref_escape_html_attr(raw : String) -> String {
 fn ref_write_rendered_node(
   node : @Ui.RenderedNode,
   buf : StringBuilder,
+  last_was_text : Ref[Bool],
 ) -> Unit {
   match node {
     REmpty => ()
-    RText(s) => buf.write_string(ref_escape_html_text(s))
-    RDynText(compute) => buf.write_string(ref_escape_html_text(compute()))
+    RText(s) =>
+      if s != "" {
+        if last_was_text.val {
+          buf.write_string("<!--$-->")
+        }
+        buf.write_string(ref_escape_html_text(s))
+        last_was_text.val = true
+      }
+    RDynText(compute) => {
+      let s = compute()
+      if s != "" {
+        if last_was_text.val {
+          buf.write_string("<!--$-->")
+        }
+        buf.write_string(ref_escape_html_text(s))
+        last_was_text.val = true
+      }
+    }
     RFragment(items) =>
       for c in items {
-        ref_write_rendered_node(c, buf)
+        ref_write_rendered_node(c, buf, last_was_text)
       }
     RElement(tag~, attrs~, dyn_attrs~, props~, children~, ..) => {
+      last_was_text.val = false
       buf.write_char('<')
       buf.write_string(tag)
       let mut has_value_attr = false
@@ -89,8 +107,9 @@ fn ref_write_rendered_node(
       }
       buf.write_char('>')
       if !is_void_tag(tag) {
+        let child_last_text = Ref(false)
         for c in children {
-          ref_write_rendered_node(c, buf)
+          ref_write_rendered_node(c, buf, child_last_text)
         }
         buf.write_string("</")
         buf.write_string(tag)
@@ -261,7 +280,7 @@ test "render_node_to_html matches the escape-then-copy reference" {
     let tree = @Ui.MountedTree::mount(comp, (), @Ui.RuntimeContext::new())
     let rendered = tree.render()
     let buf = StringBuilder()
-    ref_write_rendered_node(rendered, buf)
+    ref_write_rendered_node(rendered, buf, Ref(false))
     assert_eq(render_node_to_html(rendered), buf.to_string())
     tree.dispose()
   }

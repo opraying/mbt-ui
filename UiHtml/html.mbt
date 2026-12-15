@@ -22,11 +22,14 @@ pub fn[Props, Model, Msg, R] component(
   ],
   view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R],
   subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]],
+  head? : (Model, Props) -> Array[@Ui.HeadEntry],
+  head_with_reads? : (Model, Props, @Ui.SharedReads) -> Array[@Ui.HeadEntry],
   queries? : ArrayView[@Ui.CompQuery[Props, Model]],
   shares? : ArrayView[@Ui.SharedBinding[Model, Msg]],
   children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]],
   props_eq? : (Props, Props) -> Bool,
   model_codec? : @Ui.Codec[Model],
+  props_codec? : @Ui.Codec[Props],
 ) -> @Ui.UiComp[Props, Model, Msg, R] {
   @Ui.UiComp::make(
     name,
@@ -34,11 +37,14 @@ pub fn[Props, Model, Msg, R] component(
     update~,
     view~,
     subscriptions?,
+    head?,
+    head_with_reads?,
     queries?,
     shares?,
     children?,
     props_eq?,
     model_codec?,
+    props_codec?,
   )
 }
 
@@ -60,6 +66,8 @@ pub fn[Props, Model, Msg, Ev, R] emit_component(
   ],
   view~ : (@Ui.ViewCtx[Props], Model) -> @Ui.ViewNode[Msg, R],
   subscriptions? : (Model, Props) -> Array[@Ui.SubItem[Msg, R]],
+  head? : (Model, Props) -> Array[@Ui.HeadEntry],
+  head_with_reads? : (Model, Props, @Ui.SharedReads) -> Array[@Ui.HeadEntry],
   queries? : ArrayView[@Ui.CompQuery[Props, Model]],
   shares? : ArrayView[@Ui.SharedBinding[Model, Msg]],
   children? : ArrayView[@Ui.CompChild[Props, Model, Msg, R]],
@@ -72,6 +80,8 @@ pub fn[Props, Model, Msg, Ev, R] emit_component(
     update~,
     view~,
     subscriptions?,
+    head?,
+    head_with_reads?,
     queries?,
     shares?,
     children?,
