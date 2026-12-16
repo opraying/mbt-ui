@@ -506,9 +506,11 @@ fn parse_task_prefix(content : String) -> (Bool?, String) {
 
 ///|
 /// Concatenate visible plain text of parsed `MarkdownInline` nodes.
-pub fn markdown_inlines_plain_text(inlines : Array[MarkdownInline]) -> String {
+pub fn markdown_inlines_plain_text(
+  inlines : ArrayView[MarkdownInline],
+) -> String {
   let sb = StringBuilder()
-  fn walk(nodes : Array[MarkdownInline]) {
+  fn walk(nodes : ArrayView[MarkdownInline]) {
     for node in nodes {
       match node {
         Text(s) | Code(s) => sb.write_string(s)

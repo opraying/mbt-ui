@@ -84,7 +84,7 @@ pub fn[Props, Msg, R] main_el(@Ui.ViewCtx[Props]) -> @Ui.ViewBuilder[Msg, R]
 
 pub fn[Msg, R] markdown_document_to_view(MarkdownDocument, class_name? : String, include_heading_ids? : Bool) -> @Ui.ViewNode[Msg, R]
 
-pub fn markdown_inlines_plain_text(Array[MarkdownInline]) -> String
+pub fn markdown_inlines_plain_text(ArrayView[MarkdownInline]) -> String
 
 pub fn markdown_is_allowed_url(String) -> Bool
 
