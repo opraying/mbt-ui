@@ -3664,7 +3664,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       if !bound_map.is_empty() {
         reset_bound_placements(bound_map)
       }
-      let seen : Ref[Map[String, Bool]?] = { val: None }
+      let seen : Ref[Map[String, Bool]?] = { val: None, }
       let rendered = render_vnode_with_children(
         rt,
         path,
@@ -4089,7 +4089,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       if !bound_map.is_empty() {
         reset_bound_placements(bound_map)
       }
-      let seen : Ref[Map[String, Bool]?] = { val: None }
+      let seen : Ref[Map[String, Bool]?] = { val: None, }
       let rendered = render_vnode_with_children(
         rt,
         path,
@@ -4453,7 +4453,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     if !bound_map.is_empty() {
       reset_bound_placements(bound_map)
     }
-    let seen : Ref[Map[String, Bool]?] = { val: None }
+    let seen : Ref[Map[String, Bool]?] = { val: None, }
     let rendered = render_vnode_with_children(
       rt,
       root_path,
