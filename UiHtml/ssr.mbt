@@ -10,27 +10,7 @@ pub const HYDRATION_SCRIPT_ID : String = "__mbt_ui_state__"
 /// included, exactly as the per-`Char` copy wrote them); the escaped characters
 /// are ASCII, so cutting at them never splits a surrogate pair.
 fn write_html_escaped(buf : StringBuilder, raw : String, quote : Bool) -> Unit {
-  let n = raw.length()
-  let mut start = 0
-  for i in 0..<n {
-    let rep = match raw.unsafe_get(i).to_int() {
-      38 => "&amp;"
-      60 => "&lt;"
-      62 => "&gt;"
-      34 if quote => "&quot;"
-      _ => continue
-    }
-    if i > start {
-      buf.write_substring(raw, start, i - start)
-    }
-    buf.write_string(rep)
-    start = i + 1
-  }
-  if start == 0 {
-    buf.write_string(raw)
-  } else if start < n {
-    buf.write_substring(raw, start, n - start)
-  }
+  @UiHostCore.write_html_escaped(buf, raw, quote~)
 }
 
 ///|
@@ -371,6 +351,11 @@ fn write_rendered_node(
 
 ///|
 /// Serialize a `@Ui.RenderedNode` tree into an escaped HTML5 string.
+///
+/// Legacy direct serializer: app pages should render through
+/// `@UiNativeSsr.render_to_html_sync` (the `HostSsr` host path) so
+/// SSR/SSG/node rendering share one implementation. Kept for
+/// benchmarks and simple fragments without a host session.
 pub fn render_node_to_html(node : @Ui.RenderedNode) -> String {
   let buf = StringBuilder()
   write_rendered_node(node, buf, false, Ref(false))
@@ -757,6 +742,9 @@ pub async fn[Props, Model, Msg] render_to_html(
 
 ///|
 /// Synchronously render a `UiComp` with synchronous queries/init (zero async overhead).
+///
+/// Legacy direct serializer — prefer `@UiNativeSsr.render_to_html_sync`
+/// (HostSsr host path) for app pages; see `render_node_to_html`.
 pub fn[Props, Model, Msg] render_to_html_sync(
   comp : @Ui.UiComp[Props, Model, Msg, @Ui.NoEnv],
   props : Props,
