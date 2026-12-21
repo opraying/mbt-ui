@@ -6,7 +6,7 @@
 # - Zero client query refetches after SSR hydration
 # - Controlled <input> focus & activeElement preservation across character-by-character typing
 # - ElemRef focus + measure non-zero DOMRect in Chromium
-# - UiKit Checkbox + Top-Layer <dialog popover="manual"> (:popover-open) + Escape close
+# - ARIA checkbox + Top-Layer <dialog popover="manual"> (:popover-open) + Escape close
 # - SharedSlot ancestor-to-descendant reactive propagation
 # - Full examples/tasks user journey
 # - BrowserRouter same-origin <a href> interception, router_push, and popstate go_back()
@@ -139,9 +139,16 @@ tar -xzf "${TARBALL}" -C "${WORK}"
 APP_WS="${WORK}/app-ws"
 mkdir -p "${APP_WS}/e2e-app/shared" "${APP_WS}/e2e-app/ssr" "${APP_WS}/e2e-app/client" "${APP_WS}/e2e-app/router_client" "${APP_WS}/e2e-app/wave1_shared" "${APP_WS}/e2e-app/wave1_ssr" "${APP_WS}/e2e-app/wave1_client" "${WORK}/www"
 
+# opraying/ui-core is not in the local registry yet: use the sibling checkout.
+UI_CORE_MEMBER=""
+if [[ -f "${ROOT}/../mbt-ui-core/moon.mod" ]]; then
+  UI_CORE_MEMBER="  \"$(cd "${ROOT}/../mbt-ui-core" && pwd)\","
+fi
+
 cat > "${APP_WS}/moon.work" <<EOF
 members = [
   "../${SDK}",
+${UI_CORE_MEMBER}
   "e2e-app",
 ]
 EOF
@@ -162,7 +169,6 @@ import {
   "moonbitlang/core/json",
   "opraying/ui/Ui",
   "opraying/ui/UiHtml",
-  "opraying/ui/UiKit",
 }
 
 supported_targets = "native+js"
@@ -303,19 +309,16 @@ pub fn make_e2e_app() -> E2EBundle {
       .id("e2e-root")
       .children([
         @UiHtml.p(h).id("banner-text").text_child(banner_txt),
-        @UiKit.checkbox(
-          h,
-          checked=st.checked,
-          on_toggle=fn(c) { ToggleCb(c) },
-          view=fn(parts) {
-            parts
-            .root(@UiHtml.button(h).id("cb-btn"))
-            .children([
-              parts.indicator(@UiHtml.span(h)).text_child("*"),
-              h.text("ToggleCB"),
-            ])
-          },
-        ),
+        @UiHtml.button(h)
+        .id("cb-btn")
+        .attr("type", "button")
+        .attr("role", "checkbox")
+        .attr("aria-checked", if st.checked { "true" } else { "false" })
+        .on_click(ToggleCb(!st.checked))
+        .children([
+          @UiHtml.span(h).attr("aria-hidden", "true").text_child("*"),
+          h.text("ToggleCB"),
+        ]),
         @UiHtml.span(h)
         .id("unit-count")
         .text_child(st.unit_clicks.to_string()),
@@ -345,43 +348,47 @@ pub fn make_e2e_app() -> E2EBundle {
         .text_child("MeasureBtn"),
         @UiHtml.span(h).id("measured-out").text_child(st.measured),
         h.child(shared_reader, (), key="sr"),
-        @UiKit.dialog(
-          h,
-          open=st.dialog_open,
-          modal=true,
-          top_layer=true,
-          on_open_change=fn(o) { SetDialog(o) },
-          view=fn(parts) {
-            let portal = match parts.portal(@UiHtml.div(h)) {
-              Some(p) =>
-                p
-                .attr("data-testid", "demo-dialog")
-                .children([
-                  parts
-                  .popup(
-                    @UiHtml.div(h).attr(
-                      "style",
-                      "position: fixed; inset: 24px; background: white; padding: 16px;",
-                    ),
-                  )
-                  .attr("data-testid", "demo-popup")
-                  .children([
-                    parts.title(@UiHtml.h2(h)).text_child("DialogReady"),
-                    parts
-                    .close(@UiHtml.button(h).id("close-dialog"))
-                    .text_child("CloseDlg"),
-                  ]),
-                ])
-              None => @Ui.ViewNode::empty()
-            }
-            @UiHtml.div(h).children([
-              parts
-              .trigger(@UiHtml.button(h).id("open-dialog"))
-              .text_child("OpenDlg"),
-              portal,
+        @UiHtml.div(h).children([
+          @UiHtml.button(h)
+          .id("open-dialog")
+          .attr("type", "button")
+          .attr("aria-haspopup", "dialog")
+          .attr("aria-expanded", if st.dialog_open { "true" } else { "false" })
+          .on_click(SetDialog(true))
+          .text_child("OpenDlg"),
+          if st.dialog_open {
+            @UiHtml.div(h)
+            .attr("popover", "manual")
+            .attr("data-state", "open")
+            .attr("tabindex", "-1")
+            .on_key_down(
+              fn(k) { if k == "Escape" { Some(SetDialog(false)) } else { None } },
+              prevent_default=true,
+            )
+            .attr("data-testid", "demo-dialog")
+            .children([
+              @UiHtml.div(h)
+              .attr("role", "dialog")
+              .attr("aria-modal", "true")
+              .attr("aria-labelledby", "demo-dialog-title")
+              .attr(
+                "style",
+                "position: fixed; inset: 24px; background: white; padding: 16px;",
+              )
+              .attr("data-testid", "demo-popup")
+              .children([
+                @UiHtml.h2(h).id("demo-dialog-title").text_child("DialogReady"),
+                @UiHtml.button(h)
+                .id("close-dialog")
+                .attr("type", "button")
+                .on_click(SetDialog(false))
+                .text_child("CloseDlg"),
+              ]),
             ])
+          } else {
+            @Ui.ViewNode::empty()
           },
-        ),
+        ]),
       ])
     },
   )
@@ -777,13 +784,24 @@ cat > "${WORK}/www/router.html" <<'EOF'
 EOF
 
 echo "==> building examples/tasks native SSR + zero-bundler JS client"
+# Build through a scratch workspace (this checkout + the ui-core sibling) so
+# no _build lands in the repo and ui-core resolves without a registry entry.
+TASKS_WS="${WORK}/tasks-ws"
+mkdir -p "${TASKS_WS}"
+cat > "${TASKS_WS}/moon.work" <<EOF
+members = [
+  "${ROOT}",
+${UI_CORE_MEMBER}
+]
+EOF
 (
-  cd "${ROOT}"
-  moon build examples/tasks/ssr --target native --release
-  moon build examples/tasks/client --target js --release
+  cd "${TASKS_WS}"
+  moon build "${ROOT}/examples/tasks/ssr" --target native --release
+  moon build "${ROOT}/examples/tasks/client" --target js --release
 )
-"${ROOT}/_build/native/release/build/examples/tasks/ssr/ssr.exe" > "${WORK}/www/tasks.html"
-cp "${ROOT}/_build/js/release/build/examples/tasks/client/client.js" "${WORK}/www/tasks-client.js"
+TASKS_OUT="${TASKS_WS}/_build"
+"${TASKS_OUT}/native/release/build/opraying/ui/examples/tasks/ssr/ssr.exe" > "${WORK}/www/tasks.html"
+cp "${TASKS_OUT}/js/release/build/opraying/ui/examples/tasks/client/client.js" "${WORK}/www/tasks-client.js"
 
 # Serve all pages + ES module JS files from one localhost HTTP server.
 node -e '
@@ -946,7 +964,7 @@ async fn main {
       .bind(g)
     assert_str_eq("client query fetches", client_fetches, "0")
 
-    // 2. UiKit Checkbox ARIA toggle in real DOM
+    // 2. ARIA checkbox toggle in real DOM
     let cb = page.locator("#cb-btn")
     cb.expect_attribute("aria-checked", Some("false")).bind(g)
     cb.click().bind(g)

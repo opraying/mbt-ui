@@ -160,7 +160,7 @@ pub(all) struct VirtualScrollRequest {
 }
 
 ///|
-/// Configuration props shared by every virtual list (Web `UiKit` and Native `opraying/ui-native`).
+/// Configuration props shared by every virtual list (Web and Native hosts).
 #derive(Eq, Debug)
 pub(all) struct VirtualizerProps {
   count : Int32
@@ -465,7 +465,7 @@ pub(all) struct VirtualizerUpdate {
 
 ///|
 /// Namespace struct exposing pure deterministic `Virtualizer` operations usable by
-/// both `UiKit` and `opraying/ui-native`.
+/// both the Web and Native hosts.
 pub(all) struct Virtualizer(Unit)
 
 ///|

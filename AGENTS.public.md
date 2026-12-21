@@ -11,7 +11,6 @@
 - `opraying/ui/UiTesting` (`native+js`): `mount_test_root`, `play_open`, `story_open`, `Locator`.
 - `opraying/ui/UiDevTools` (`native+js`): `Inspector::attach`, `diff_json`.
 - `opraying/ui/UiDom` (`js` only): `mount_by_id`, `hydrate_by_id`, `hydrate_or_mount_by_id`, `mount_in_element`, `MountedDomRoot`.
-- `opraying/ui/UiKit` (`native+js`, frozen): legacy HTML helpers; do not use for new components.
 
 ## Common Usage Patterns
 
@@ -35,6 +34,6 @@ root.dispose()
 ## Consumer Invariants & Pitfalls
 
 - **Target split**: never import `opraying/ui/UiDom` in `native` packages; restrict `UiDom` to `js`-only entrypoints.
-- **No `UiKit` expansion**: `opraying/ui/UiKit` is frozen; author reusable components with `opraying/ui-kit`.
+- **Components**: author reusable components with `opraying/ui-kit`; this module ships no component library.
 - **Dispose mounted roots**: call `root.dispose()` on `MountedDomRoot` and `TestRoot` when tearing down to clean up reactive owners and subscriptions.
 - **Synchronous vs async SSR**: `render_to_html_sync` does not await async queries/commands; use `render_to_html` when async data must settle before HTML output.

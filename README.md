@@ -13,7 +13,6 @@ Pure-MoonBit UI framework (`native+js` zero-FFI core + `js` Web DOM host over `o
 | `opraying/ui/UiTesting` | `native+js` | Headless test drivers (`mount_test_root`, `play_open`, `story_open`, `Locator`) |
 | `opraying/ui/UiDevTools` | `native+js` | Time-travel `Inspector` and JSON diffing (`diff_json`) |
 | `opraying/ui/UiDom` | `js` | Browser DOM host (`mount_by_id`, `hydrate_by_id`, `hydrate_or_mount_by_id`, `mount_in_element`) over `opraying/js` |
-| `opraying/ui/UiKit` | `native+js` | **Deprecated / frozen** HTML `kit_*` helpers; migrate new components to `opraying/ui-kit/UiKitComponents` |
 
 ## Usage
 
@@ -54,7 +53,7 @@ let root = @UiDom.hydrate_or_mount_by_id(doc, "app", hello(), ())
 
 - Core packages (`Ui`, `UiHtml`, `UiTesting`, `UiDevTools`) contain zero FFI and must stay decoupled from browser globals.
 - `UiDom` only compiles for `--target js`.
-- `opraying/ui/UiKit` is frozen for maintenance only; use `opraying/ui-kit` (`UiKitComponents` / `UiKitAuthoring`) for new components.
+- Reusable components live in `opraying/ui-kit` (`UiKitComponents` / `UiKitAuthoring`); the legacy `opraying/ui/UiKit` package was removed (2026-12-21).
 
 ## Changelog & License
 

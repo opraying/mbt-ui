@@ -7,7 +7,7 @@ Pure-MoonBit UI framework (`opraying/ui`): zero-FFI `native+js` core kernel powe
 | Path | Role |
 | --- | --- |
 | `Ui/` | Core zero-FFI `native+js` kernel: reactive graph re-exports, `Feature`, `Layer`, `ViewNode`, `CmdDef`, `QueryStore`, `MountedTree`, `TypedRoutes`, `FormValidator`, `Virtualizer` |
-| `UiHtml/`, `UiKit/` | Prefix-free HTML5/SVG builders, CommonMark renderer, streaming SSR, and 33+ headless ARIA state machines (`native+js`) |
+| `UiHtml/` | Prefix-free HTML5/SVG builders, CommonMark renderer, and streaming SSR (`native+js`) |
 | `UiTesting/`, `UiDevTools/` | `StoryCursor`/`PlaySteps`/`TestRoot`/`Locator` and time-travel `Inspector` (`native+js`) |
 | `UiDom/` | Browser DOM host (`mount_in_element`, `hydrate_by_id`, keyed reconciliation, `BrowserRouter`, `supported_targets = "js"` over `opraying/js`) |
 | `examples/` | `examples/hello`, `examples/tasks/{app,main,ssr,client}` |
@@ -16,7 +16,7 @@ Pure-MoonBit UI framework (`opraying/ui`): zero-FFI `native+js` core kernel powe
 
 ## Invariants
 
-- **Strict target isolation**: Core packages (`Ui/`, `UiHtml/`, `UiKit/`, `UiTesting/`, `UiDevTools/`) declare `supported_targets = "native+js"` with zero `extern` FFI declarations and zero `opraying/js` imports. Browser host `UiDom/` declares `supported_targets = "js"` and uses typed `opraying/js` APIs only.
+- **Strict target isolation**: Core packages (`Ui/`, `UiHtml/`, `UiTesting/`, `UiDevTools/`) declare `supported_targets = "native+js"` with zero `extern` FFI declarations and zero `opraying/js` imports. Browser host `UiDom/` declares `supported_targets = "js"` and uses typed `opraying/js` APIs only.
 - **Tree hygiene**: Zero tracked `.ts`/`.js`/`.mts`/`.cjs` (`check-tree.sh`).
 - **Single-process checking & loop bans**: `./scripts/ui-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `js`). Never loop `for p in ...; moon check`, never `rm -rf _build` first, and never run `ci.sh` per save.
 - **No machine-local paths or credentials**: Resolve tools via `PATH`, `MOON_HOME`, and `API_BASELINE_DIR`.
@@ -32,7 +32,7 @@ Pure-MoonBit UI framework (`opraying/ui`): zero-FFI `native+js` core kernel powe
 | R5 | Tree, formatting, and packaging checks | `./scripts/check-tree.sh`, `./scripts/ui-build.sh fmt-check`, `./scripts/ui-build.sh publish-check` | skipping `--check` |
 | R6 | Full CI gate (**once** at end) | `./scripts/ci.sh` | running `ci.sh` per save |
 | R7 | Consumer SDK tarball & standalone smoke | `./scripts/ui-build.sh pack --check` and `./scripts/test-sdk-consumer.sh` | packing without `--check` |
-| R8 | Real Headless Chromium E2E | `./scripts/ui-build.sh browser-e2e` | skipping browser verification after `UiDom`/`UiKit` edits |
+| R8 | Real Headless Chromium E2E | `./scripts/ui-build.sh browser-e2e` | skipping browser verification after `UiDom`/`UiHtml` edits |
 | R14 | Force generate hook | `./scripts/ui-build.sh generate --force` | `rm -rf _build` |
 | R15 | Targeted generate hook | `./scripts/ui-build.sh generate <Pkg>` | ad-hoc scripts |
 
@@ -43,7 +43,7 @@ Pure-MoonBit UI framework (`opraying/ui`): zero-FFI `native+js` core kernel powe
 
 ## Frozen packages
 
-- `UiKit` is frozen (Component Authoring Spec §8 P3): maintenance only, no new public functions. New components go to `opraying/ui-kit` (`define_component`, `UiKitComponents` facade).
+- No component library in this module: the legacy `UiKit` package was removed (Component Authoring Spec v11 §0.6 P1). Components go to `opraying/ui-kit` (`define_component`, `UiKitComponents` facade).
 
 ## Workspace & Temporary Files
 
