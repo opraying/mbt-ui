@@ -148,6 +148,17 @@ pub(all) enum AsyncResultView[A, E] {
   Failure(E, previous~ : A?)
 }
 
+pub struct Bind[T] {
+  // private fields
+}
+pub fn[T] Bind::get(Self[T]) -> T
+pub fn[T] Bind::of(T, (T) -> Unit) -> Self[T]
+pub fn[T] Bind::peek(Self[T]) -> T
+pub fn[T : Eq] Bind::same(Self[T], Self[T]) -> Bool
+pub fn[T] Bind::set(Self[T], T) -> Unit
+pub fn[T] Bind::signal(@Reactive.Signal[T], set? : (T) -> Unit) -> Self[T]
+pub fn[T] Bind::signal_id(Self[T]) -> Int32?
+
 #derive(Eq, @debug.Debug)
 pub(all) struct BlockedAttempt {
   kind : String
