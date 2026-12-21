@@ -24,6 +24,10 @@ pub fn[R] batch(() -> R raise?) -> R raise?
 
 pub fn canonical_json_ld(@json.Json) -> String
 
+pub fn[Msg, CProps, CModel, CMsg, CR] child(UiComp[CProps, CModel, CMsg, CR], CProps, key? : String) -> ViewNode[Msg, CR]
+
+pub fn[Msg, CProps, CModel, CMsg, CEv, CR] child_on(UiEmitComp[CProps, CModel, CMsg, CEv, CR], CProps, on_emit~ : (CEv) -> Msg?, key? : String) -> ViewNode[Msg, CR]
+
 pub fn[Msg, R] cmd_succeed(Msg) -> IssuedCmd[Msg, R]
 
 pub fn create_effect(() -> Unit) -> @Reactive.Owner
@@ -123,6 +127,8 @@ pub fn version() -> String
 pub fn[R] with_owner((@Reactive.Owner) -> R raise?) -> R raise?
 
 pub fn[R] with_root(() -> R raise?) -> (@Reactive.Owner, R) raise?
+
+pub fn[S, InMsg, Msg, R] with_shared(SharedSlot[S, InMsg], (S) -> ViewNode[Msg, R]) -> ViewNode[Msg, R]
 
 // Errors
 
@@ -956,6 +962,7 @@ pub enum VNode[Msg] {
   Child(ChildMount[Msg])
   BoundPlace(slot_name~ : String, item_key~ : String?, fallback~ : VNode[Msg]?)
   ClientOnly(key~ : String, fallback~ : VNode[Msg], child~ : VNode[Msg])
+  WithShared((SharedReads) -> VNode[Msg])
 }
 
 #derive(Eq, @debug.Debug)

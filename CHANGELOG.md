@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `with_shared(slot, build)`: a view node built from the value of `slot` provided by the nearest ancestor (or its default), read when the node is rendered. Pure view functions can read shared state without a `ViewCtx`; a provider change re-renders the enclosing component, as `ViewCtx::read_shared` does.
+- Free `child(comp, props, key?)` / `child_on(comp, props, on_emit~, key?)`. `ViewCtx::child` / `ViewCtx::child_on` never used the context and now delegate to them.
+
+### Breaking
+
+- New `VNode::WithShared((SharedReads) -> VNode[Msg])` variant. Exhaustive matches on `VNode` outside this package need an arm for it.
+
 ## [0.6.1] - 2026-12-12
 
 _Changes since `6b501824f7611a2f53be43de893d7ace9bfde2d6`_

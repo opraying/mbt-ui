@@ -278,6 +278,49 @@ test "SharedSlot propagates state down and sends messages up" {
 }
 
 ///|
+test "with_shared reads the nearest provider without a ViewCtx and re-renders on change" {
+  let theme_slot : @Ui.SharedSlot[String, Unit] = @Ui.SharedSlot::make(
+    "theme",
+    default="default",
+  )
+  // A pure helper: no ViewCtx anywhere.
+  fn theme_label() -> @Ui.ViewNode[Unit, @Ui.NoEnv] {
+    @Ui.with_shared(theme_slot, fn(t) {
+      @Ui.ViewBuilder::make("span").text_child("theme=" + t)
+    })
+  }
+
+  let reader : @Ui.UiComp[Unit, Unit, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
+    "PureReader",
+    init=fn(ctx) { ctx.set(()) },
+    update=fn(ctx, _) { ctx.set(()) },
+    view=fn(_, _) { theme_label() },
+  )
+  // Unprovided: the slot default.
+  let standalone = @Ui.MountedTree::mount(reader, (), @Ui.RuntimeContext::new())
+  assert_eq(extract_text(standalone.render()), "theme=default")
+  standalone.dispose()
+  let provider : @Ui.UiComp[Unit, String, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
+    "Provider",
+    init=fn(ctx) { ctx.set("light") },
+    update=fn(ctx, _) { ctx.set("dark") },
+    shares=[theme_slot.bind(project=fn(m) { m })],
+    view=fn(_, _) {
+      @Ui.ViewBuilder::make("div").children([
+        @Ui.ViewBuilder::make("button").on_click(()).text_child("go"),
+        @Ui.child(reader, (), key="r"),
+      ])
+    },
+  )
+  let tree = @Ui.MountedTree::mount(provider, (), @Ui.RuntimeContext::new())
+  let r1 = tree.render()
+  assert_eq(extract_text(r1), "gotheme=light")
+  assert_true(fire_first_button(r1))
+  assert_eq(extract_text(tree.render()), "gotheme=dark")
+  tree.dispose()
+}
+
+///|
 test "bind_child_many preserves open keys while unplaced and evicts closed keys" {
   let tab_child : @Ui.UiComp[String, Int32, Unit, @Ui.NoEnv] = @Ui.UiComp::make(
     "TabCounter",

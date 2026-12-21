@@ -429,5 +429,6 @@ fn[Msg] render_static_vnode(node : VNode[Msg]) -> RenderedNode {
         None => REmpty
       }
     ClientOnly(fallback~, ..) => render_static_vnode(fallback)
+    WithShared(build) => render_static_vnode(build(SharedReads::empty()))
   }
 }

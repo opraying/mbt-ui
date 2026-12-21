@@ -888,14 +888,13 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::provide(
 }
 
 ///|
-/// Render a child `UiComp` inside the parent view (`key?` disambiguates siblings/lists).
-pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
-  self : ViewCtx[Props],
+/// A child `UiComp` node (`key?` disambiguates siblings/lists). Needs no
+/// `ViewCtx`: the instance is mounted under whichever component renders it.
+pub fn[Msg, CProps, CModel, CMsg, CR] child(
   comp : UiComp[CProps, CModel, CMsg, CR],
   props : CProps,
   key~ : String = "",
 ) -> ViewNode[Msg, CR] {
-  ignore(self)
   let mount_fn = fn(
     p_dyn : Dyn,
     _emit_up : (Dyn) -> Unit,
@@ -925,21 +924,20 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
 }
 
 ///|
-/// Render an event-emitting child `UiEmitComp` inside the parent view, mapping `Ev -> Msg?`.
+/// An event-emitting child `UiEmitComp` node, mapping `Ev -> Msg?` (no
+/// `ViewCtx` needed; see `child`).
 ///
 /// The `key?` parameter identifies the child instance among siblings:
 /// repeated (`comp`, `key`) pairs receive `#n`-suffixed effective keys (see
 /// `effective_child_key`), so `#` is reserved — do not use `#` in explicit
 /// keys, or a key such as `"k#2"` may be silently renamed `"k#2#2"` when an
 /// auto-suffixed duplicate already occupies `"k#2"` in the same pass.
-pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
-  self : ViewCtx[Props],
+pub fn[Msg, CProps, CModel, CMsg, CEv, CR] child_on(
   comp : UiEmitComp[CProps, CModel, CMsg, CEv, CR],
   props : CProps,
   on_emit~ : (CEv) -> Msg?,
   key~ : String = "",
 ) -> ViewNode[Msg, CR] {
-  ignore(self)
   let ev_slot = comp.ev_slot
   let mount_fn = fn(
     p_dyn : Dyn,
@@ -972,6 +970,31 @@ pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
     }),
     phantom: None,
   }
+}
+
+///|
+/// Render a child `UiComp` inside the parent view (`key?` disambiguates siblings/lists); same as `child`.
+pub fn[Props, Msg, CProps, CModel, CMsg, CR] ViewCtx::child(
+  self : ViewCtx[Props],
+  comp : UiComp[CProps, CModel, CMsg, CR],
+  props : CProps,
+  key~ : String = "",
+) -> ViewNode[Msg, CR] {
+  ignore(self)
+  child(comp, props, key~)
+}
+
+///|
+/// Render an event-emitting child `UiEmitComp` inside the parent view; same as `child_on`.
+pub fn[Props, Msg, CProps, CModel, CMsg, CEv, CR] ViewCtx::child_on(
+  self : ViewCtx[Props],
+  comp : UiEmitComp[CProps, CModel, CMsg, CEv, CR],
+  props : CProps,
+  on_emit~ : (CEv) -> Msg?,
+  key~ : String = "",
+) -> ViewNode[Msg, CR] {
+  ignore(self)
+  child_on(comp, props, on_emit~, key~)
 }
 
 // ---------------------------------------------------------------------------
@@ -3238,6 +3261,19 @@ fn[Msg] render_vnode_with_children(
         }
       }
     }
+    WithShared(build) =>
+      render_vnode_with_children(
+        rt,
+        parent_path,
+        build({ env: shared_env, }),
+        dispatch,
+        children_map,
+        bound_map,
+        seen_keys,
+        shared_env,
+        cache,
+        services,
+      )
   }
 }
 

@@ -84,6 +84,8 @@ fn ref_collect_vnode_text(node : VNode[Unit], buf : StringBuilder) -> Unit {
         None => ()
       }
     ClientOnly(child~, ..) => ref_collect_vnode_text(child, buf)
+    WithShared(build) =>
+      ref_collect_vnode_text(build(SharedReads::empty()), buf)
   }
 }
 

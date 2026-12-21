@@ -302,6 +302,9 @@ pub enum VNode[Msg] {
   Child(ChildMount[Msg])
   BoundPlace(slot_name~ : String, item_key~ : String?, fallback~ : VNode[Msg]?)
   ClientOnly(key~ : String, fallback~ : VNode[Msg], child~ : VNode[Msg])
+  /// Built at render time from the ancestor `SharedSlot` providers in scope
+  /// (`with_shared`); renders in place of this node.
+  WithShared((SharedReads) -> VNode[Msg])
 }
 
 ///|
@@ -454,6 +457,7 @@ fn[A, B] map_vnode(node : VNode[A], f : (A) -> B) -> VNode[B] {
         fallback=map_vnode(fallback, f),
         child=map_vnode(child, f),
       )
+    WithShared(build) => WithShared(fn(reads) { map_vnode(build(reads), f) })
   }
 }
 
@@ -490,6 +494,7 @@ fn[Msg] collect_vnode_text(node : VNode[Msg], buf : StringBuilder) -> Unit {
       ignore(fallback)
       collect_vnode_text(child, buf)
     }
+    WithShared(build) => collect_vnode_text(build(SharedReads::empty()), buf)
   }
 }
 

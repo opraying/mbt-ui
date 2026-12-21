@@ -158,6 +158,24 @@ pub struct SharedReads {
 }
 
 ///|
+/// No providers in scope: every read yields the slot default.
+fn SharedReads::empty() -> SharedReads {
+  { env: Map([]), }
+}
+
+///|
+/// Build a view from the value of `slot` provided by the nearest ancestor
+/// (or `slot.default_value()`), read where the node is rendered — no
+/// `ViewCtx` needed. A change of the provided value re-renders the enclosing
+/// component, as `ViewCtx::read_shared` does.
+pub fn[S, InMsg, Msg, R] with_shared(
+  slot : SharedSlot[S, InMsg],
+  build : (S) -> ViewNode[Msg, R],
+) -> ViewNode[Msg, R] {
+  { raw: WithShared(fn(reads) { build(reads.read(slot)).raw }), phantom: None, }
+}
+
+///|
 /// Read the current value of `slot` from the enclosing shared providers (or `slot.default_value()`).
 pub fn[S, InMsg] SharedReads::read(
   self : SharedReads,
