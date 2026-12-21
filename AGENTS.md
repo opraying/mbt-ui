@@ -6,7 +6,7 @@ Pure-MoonBit UI framework (`opraying/ui`): zero-FFI `native+js` core kernel powe
 
 | Path | Role |
 | --- | --- |
-| `Ui/` | Core zero-FFI `native+js` kernel: reactive graph re-exports, `Feature`, `Layer`, `ViewNode`, `CmdDef`, `QueryStore`, `MountedTree`, `TypedRoutes`, `FormValidator`, `Virtualizer` |
+| `Ui/` | Core zero-FFI `native+js` kernel: reactive graph re-exports, `Bind`, `owned_signal`, `owned_signal_with`, `reactive_dyn`, `reactive_scoped`, `reactive_show`, `Feature`, `Layer`, `ViewNode`, `CmdDef`, `QueryStore`, `MountedTree`, `TypedRoutes`, `FormValidator`, `Virtualizer` |
 | `UiHtml/` | Prefix-free HTML5/SVG builders, CommonMark renderer, and streaming SSR (`native+js`) |
 | `UiTesting/`, `UiDevTools/` | `StoryCursor`/`PlaySteps`/`TestRoot`/`Locator` and time-travel `Inspector` (`native+js`) |
 | `UiDom/` | Browser DOM host (`mount_in_element`, `hydrate_by_id`, keyed reconciliation, `BrowserRouter`, `supported_targets = "js"` over `opraying/js`) |
