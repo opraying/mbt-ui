@@ -90,11 +90,21 @@ pub fn merge_head_tree(HeadTreeNode) -> ResolvedHead
 
 pub fn on_cleanup(() -> Unit) -> Unit
 
+pub fn[T : Eq] owned_signal(T) -> @Reactive.Signal[T]
+
+pub fn[T] owned_signal_with(T, same~ : (T, T) -> Bool) -> @Reactive.Signal[T]
+
 pub fn parse_search_params(String) -> Map[String, Array[String]]?
 
 pub fn[T] provide_context(@Reactive.ContextKey[T], T) -> Bool
 
 pub fn query_cache_layer() -> Layer[NoEnv]
+
+pub fn[Msg, R] reactive_dyn(() -> ViewNode[Msg, R], key? : String) -> ViewNode[Msg, R]
+
+pub fn[Msg, R] reactive_scoped(() -> ViewNode[Msg, R], key? : String) -> ViewNode[Msg, R]
+
+pub fn[Msg, R] reactive_show(() -> Bool, () -> ViewNode[Msg, R], key? : String) -> ViewNode[Msg, R]
 
 pub fn[Msg, R] router_back_cmd(on_done? : (String) -> Msg) -> IssuedCmd[Msg, R]
 
