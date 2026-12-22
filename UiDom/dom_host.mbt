@@ -567,7 +567,17 @@ fn extract_event_payload(ev : @Event.Event) -> @Ui.DomEventPayload {
 fn write_copied_text(ev : @Event.Event, payload : @Ui.DomEventPayload) -> Unit {
   guard payload.copied_text() is Some(text) else { return }
   let clip = @JsRuntime.any(ev).get_prop("clipboardData")
-  guard !@JsRuntime.is_nullish(clip) else { return }
+  if @JsRuntime.is_nullish(clip) {
+    // A click has no data of its own: ask the browser's clipboard.
+    let board = @JsRuntime.global_this()
+      .get_prop("navigator")
+      .get_prop("clipboard")
+    guard !@JsRuntime.is_nullish(board) else { return }
+    ignore(board.call_method("writeText", [@JsRuntime.any(text)])) catch {
+      _ => ()
+    }
+    return
+  }
   ignore(
     clip.call_method("setData", [
       @JsRuntime.any("text/plain"),

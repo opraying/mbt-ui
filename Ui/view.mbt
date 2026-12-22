@@ -224,8 +224,8 @@ pub fn DomEventPayload::clipboard_text(self : DomEventPayload) -> String {
 }
 
 ///|
-/// Put plain text on the clipboard from a `copy` or `cut` handler, in place of
-/// what the platform would copy by itself.
+/// Put plain text on the clipboard: from a `copy` or `cut` handler in place of
+/// what the platform would copy by itself, from a `click` handler as well.
 pub fn DomEventPayload::set_clipboard_text(
   self : DomEventPayload,
   text : String,
