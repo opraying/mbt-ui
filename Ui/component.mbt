@@ -931,7 +931,9 @@ pub fn[Msg, CProps, CModel, CMsg, CR] child(
 /// An event-emitting child `UiEmitComp` node, mapping `Ev -> Msg?` (no
 /// `ViewCtx` needed; see `child`).
 ///
-/// The `key?` parameter identifies the child instance among siblings:
+/// The `key?` parameter identifies the child instance among siblings, and so
+/// does the key of an element around it: a component in a keyed row keeps its
+/// state with that row.
 /// repeated (`comp`, `key`) pairs receive `#n`-suffixed effective keys (see
 /// `effective_child_key`), so `#` is reserved — do not use `#` in explicit
 /// keys, or a key such as `"k#2"` may be silently renamed `"k#2#2"` when an
@@ -3043,6 +3045,10 @@ fn[Msg] render_vnode_with_children(
   children_map : Map[String, ChildInstance],
   bound_map : Map[String, BoundLiveEntry],
   seen_keys : Ref[Map[String, Bool]?],
+  // Keys of the elements around `node` within that view, outermost first.
+  // A component belongs to the keyed element it is in: it goes where that
+  // element goes, and starts afresh when the key is another one.
+  key_scope : String,
   shared_env : Map[Int32, SharedProviderEntry],
   cache : QueryCacheState,
   services : ServiceScope,
@@ -3060,7 +3066,7 @@ fn[Msg] render_vnode_with_children(
         out.push(
           render_vnode_with_children(
             rt, parent_path, item, dispatch, children_map, bound_map, seen_keys,
-            shared_env, cache, services,
+            key_scope, shared_env, cache, services,
           ),
         )
       }
@@ -3114,11 +3120,15 @@ fn[Msg] render_vnode_with_children(
         empty_rendered_children
       } else {
         let arr : Array[RenderedNode] = Array(capacity=children.length())
+        let key_scope = match key {
+          Some(k) => key_scope + k + ":"
+          None => key_scope
+        }
         for c in children {
           arr.push(
             render_vnode_with_children(
-              rt, parent_path, c, dispatch, children_map, bound_map, seen_keys, shared_env,
-              cache, services,
+              rt, parent_path, c, dispatch, children_map, bound_map, seen_keys, key_scope,
+              shared_env, cache, services,
             ),
           )
         }
@@ -3140,7 +3150,11 @@ fn[Msg] render_vnode_with_children(
       // parent pass get `#n`-suffixed effective keys (see
       // `effective_child_key`), propagated into `instance_path` via mount_fn.
       let sk = ensure_seen_keys(seen_keys)
-      let (eff_key, ckey) = effective_child_key(cm.comp_name, cm.key, sk)
+      let (eff_key, ckey) = effective_child_key(
+        cm.comp_name,
+        key_scope + cm.key,
+        sk,
+      )
       sk[ckey] = true
       let prev_shared = rt.current_shared
       let prev_cache = rt.current_cache
@@ -3233,7 +3247,7 @@ fn[Msg] render_vnode_with_children(
             Some(fb) =>
               render_vnode_with_children(
                 rt, parent_path, fb, dispatch, children_map, bound_map, seen_keys,
-                shared_env, cache, services,
+                key_scope, shared_env, cache, services,
               )
             None => REmpty
           }
@@ -3241,14 +3255,14 @@ fn[Msg] render_vnode_with_children(
     }
     ClientOnly(key~, fallback~, child~) => {
       let sk = ensure_seen_keys(seen_keys)
-      let (_, ckey) = effective_child_key("~client_only", key, sk)
+      let (_, ckey) = effective_child_key("~client_only", key_scope + key, sk)
       sk[ckey] = true
       let dpath = parent_path + "/" + ckey
       if rt.is_server_flag {
         rt.record_deferred_path(dpath)
         let fb_rendered = render_vnode_with_children(
           rt, parent_path, fallback, dispatch, children_map, bound_map, seen_keys,
-          shared_env, cache, services,
+          key_scope, shared_env, cache, services,
         )
         RFragment([
           make_comment_marker_node("$d:" + dpath),
@@ -3257,8 +3271,8 @@ fn[Msg] render_vnode_with_children(
         ])
       } else {
         let child_rendered = render_vnode_with_children(
-          rt, parent_path, child, dispatch, children_map, bound_map, seen_keys, shared_env,
-          cache, services,
+          rt, parent_path, child, dispatch, children_map, bound_map, seen_keys, key_scope,
+          shared_env, cache, services,
         )
         if rt.hydrated_deferred.contains(dpath) {
           rt.hydrated_deferred.remove(dpath)
@@ -3281,6 +3295,7 @@ fn[Msg] render_vnode_with_children(
         children_map,
         bound_map,
         seen_keys,
+        key_scope,
         shared_env,
         cache,
         services,
@@ -3730,6 +3745,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
         children_map,
         bound_map,
         seen,
+        "",
         my_shared,
         my_cache,
         my_services,
@@ -4171,6 +4187,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         children_map,
         bound_map,
         seen,
+        "",
         my_shared,
         my_cache,
         my_services,
@@ -4546,6 +4563,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       children_map,
       bound_map,
       seen,
+      "",
       my_shared,
       my_cache,
       my_services,

@@ -47,6 +47,49 @@ test "duplicate unkeyed child_on siblings get distinct instance_paths and indepe
 }
 
 ///|
+test "a component keeps its state with the keyed element around it" {
+  let counter = dup_counter_comp()
+  let parent : @Ui.UiComp[Unit, Array[String], String, @Ui.NoEnv] = @Ui.UiComp::make(
+    "Rows",
+    init=fn(ctx) { ctx.set(["a", "b"]) },
+    update=fn(ctx, msg) {
+      match msg {
+        "drop" => ctx.set(["b"])
+        "swap" => ctx.set(["c"])
+        _ => ctx.set(ctx.model())
+      }
+    },
+    view=fn(h, rows) {
+      h
+      .el("div")
+      .children(
+        rows.map(fn(r) {
+          h
+          .el("div")
+          .key(r)
+          .children([
+            h.child_on(counter, (), on_emit=fn(_) {
+              Some(if r == "b" { "swap" } else { "drop" })
+            }),
+          ])
+        }),
+      )
+    },
+  )
+  let tree = @Ui.MountedTree::mount(parent, (), @Ui.RuntimeContext::new())
+  let first = extract_text(tree.render())
+  assert_true(first.contains("root/DupCounter[a:]-c:0"))
+  assert_true(first.contains("root/DupCounter[b:]-c:0"))
+  // A click counts in row "a", which then goes away: "b" is still untouched.
+  assert_true(fire_first_button(tree.render()))
+  assert_eq(extract_text(tree.render()), "root/DupCounter[b:]-c:0")
+  // Another key in the same place starts anew.
+  assert_true(fire_first_button(tree.render()))
+  assert_eq(extract_text(tree.render()), "root/DupCounter[c:]-c:0")
+  tree.dispose()
+}
+
+///|
 test "child_on reconciliation updates on_emit to the latest closure" {
   let counter = dup_counter_comp()
   // Model: (generation captured by the on_emit closure, received log)
