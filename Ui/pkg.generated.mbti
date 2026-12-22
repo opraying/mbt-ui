@@ -307,6 +307,7 @@ pub fn DomEventPayload::checked(Self) -> Bool
 pub fn DomEventPayload::client_x(Self) -> Double
 pub fn DomEventPayload::client_y(Self) -> Double
 pub fn DomEventPayload::clipboard_text(Self) -> String
+pub fn DomEventPayload::copied_text(Self) -> String?
 pub fn DomEventPayload::ctrl_key(Self) -> Bool
 pub fn DomEventPayload::delta_x(Self) -> Double
 pub fn DomEventPayload::delta_y(Self) -> Double
@@ -320,6 +321,7 @@ pub fn DomEventPayload::mark_default_prevented(Self) -> Unit
 pub fn DomEventPayload::meta_key(Self) -> Bool
 pub fn DomEventPayload::selection_end(Self) -> Int32?
 pub fn DomEventPayload::selection_start(Self) -> Int32?
+pub fn DomEventPayload::set_clipboard_text(Self, String) -> Unit
 pub fn DomEventPayload::shift_key(Self) -> Bool
 pub fn DomEventPayload::stop_propagation(Self) -> Unit
 pub fn DomEventPayload::value(Self) -> String

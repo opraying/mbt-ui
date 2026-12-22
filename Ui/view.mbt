@@ -65,6 +65,7 @@ pub struct DomEventPayload {
   priv selection_start_val : Int32?
   priv selection_end_val : Int32?
   priv clipboard_text_str : String
+  priv mut copied_str : String?
   priv detail_json_val : Json?
   priv mut propagation_stopped : Bool
 }
@@ -108,6 +109,7 @@ pub fn DomEventPayload::make(
     selection_start_val: selection_start,
     selection_end_val: selection_end,
     clipboard_text_str: clipboard_text,
+    copied_str: None,
     detail_json_val: detail_json,
     propagation_stopped: false,
   }
@@ -219,6 +221,23 @@ pub fn DomEventPayload::selection_end(self : DomEventPayload) -> Int32? {
 /// Read plain text from `clipboardData` when handling clipboard events.
 pub fn DomEventPayload::clipboard_text(self : DomEventPayload) -> String {
   self.clipboard_text_str
+}
+
+///|
+/// Put plain text on the clipboard from a `copy` or `cut` handler, in place of
+/// what the platform would copy by itself.
+pub fn DomEventPayload::set_clipboard_text(
+  self : DomEventPayload,
+  text : String,
+) -> Unit {
+  self.copied_str = Some(text)
+  self.default_prevented = true
+}
+
+///|
+/// What a handler gave to `set_clipboard_text`. For hosts.
+pub fn DomEventPayload::copied_text(self : DomEventPayload) -> String? {
+  self.copied_str
 }
 
 ///|

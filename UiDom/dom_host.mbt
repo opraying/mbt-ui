@@ -563,6 +563,26 @@ fn extract_event_payload(ev : @Event.Event) -> @Ui.DomEventPayload {
 }
 
 ///|
+/// Hand what a `copy` or `cut` handler wrote over to the browser.
+fn write_copied_text(ev : @Event.Event, payload : @Ui.DomEventPayload) -> Unit {
+  guard payload.copied_text() is Some(text) else { return }
+  let clip = @JsRuntime.any(ev).get_prop("clipboardData")
+  guard !@JsRuntime.is_nullish(clip) else { return }
+  ignore(
+    clip.call_method("setData", [
+      @JsRuntime.any("text/plain"),
+      @JsRuntime.any(text),
+    ]),
+  ) catch {
+    _ => return
+  }
+  // Otherwise the browser copies its own selection over it.
+  ev.prevent_default() catch {
+    _ => ()
+  }
+}
+
+///|
 fn hide_popover_if_open(el : @Dom.Element) -> Unit {
   let is_open = el.matches(":popover-open") catch { _ => false }
   if is_open {
@@ -943,6 +963,7 @@ fn sync_element_data(
           }
           let payload = extract_event_payload(raw_ev)
           (cb_ref.val)(payload)
+          write_copied_text(raw_ev, payload)
           if cur_pd == WhenHandled && payload.is_default_prevented() {
             raw_ev.prevent_default() catch {
               _ => ()
