@@ -21,80 +21,177 @@ pub fn[T] owned_signal_with(
 }
 
 ///|
-priv enum ReactiveSlotMsg[Msg] {
-  Tick
-  Emit(Msg)
+/// A message on its way out of a region, its type left to who mounted it:
+/// `send` puts it where the `on_emit` of the same `reactive_dyn` call reads it.
+priv struct RegionEmit {
+  send : () -> Unit
 }
 
 ///|
-/// Re-render a `ViewNode[Msg, R]` subtree whenever any `@Reactive.Signal`
-/// read by `render()` changes.
-pub fn[Msg, R] reactive_dyn(
-  render : () -> ViewNode[Msg, R],
-  key~ : String = "dyn",
-) -> ViewNode[Msg, R] {
-  let latest : Ref[ViewNode[Msg, R]?] = { val: None, }
-  let view_owner : Ref[@Reactive.Owner?] = { val: None, }
-  let comp : UiEmitComp[Unit, Int32, ReactiveSlotMsg[Msg], Msg, R] = UiEmitComp::make(
+priv enum RegionMsg {
+  Tick
+  Emit(RegionEmit)
+}
+
+///|
+/// What a parent render hands to a region.
+priv struct RegionProps {
+  render : () -> ViewNode[RegionEmit, NoEnv]
+  /// Made by a render that has something new to say (see `fresh_render`).
+  fresh : Bool
+}
+
+///|
+/// The mounted side of a region.
+priv struct Region {
+  mut render : () -> ViewNode[RegionEmit, NoEnv]
+  mut node : ViewNode[RegionEmit, NoEnv]?
+  /// Tracks what `render` read (once subscribed), or just owns what it made.
+  mut owner : @Reactive.Owner?
+  /// Set while the region is subscribed: asks for another view.
+  mut tick : (() -> Unit)?
+}
+
+///|
+fn Region::stop(self : Region) -> Unit {
+  if self.owner is Some(o) {
+    self.owner = None
+    o.dispose()
+  }
+  self.node = None
+}
+
+///|
+/// Render, and again whenever a signal it read changes. The effect belongs to
+/// the region, not to the parent render it may have been started in.
+fn Region::run(self : Region) -> Unit {
+  self.stop()
+  // Rendering is always news to the regions inside.
+  let render = fn() {
+    let outer = fresh_render.val
+    fresh_render.val = true
+    let node = (self.render)()
+    fresh_render.val = outer
+    node
+  }
+  let graph = @Reactive.Graph::default_graph()
+  let first = Ref(true)
+  let (owner, _) = graph.root(fn() {
+    if self.tick is None {
+      self.node = Some(graph.untrack(render))
+      return
+    }
+    // A render effect runs right here, also inside another one's update; a user
+    // effect would leave this view empty until later.
+    ignore(
+      graph.render_effect(fn() {
+        self.node = Some(render())
+        if first.val {
+          first.val = false
+        } else if self.tick is Some(tick) {
+          graph.unowned(tick)
+        }
+      }),
+    )
+  })
+  self.owner = Some(owner)
+}
+
+///|
+/// One definition for all regions. A parent render then recognises the region
+/// it mounted before and passes its new closure on; a definition per call would
+/// leave the region with the closure, and everything it captured, of the first
+/// render.
+let region_comp : UiEmitComp[
+  RegionProps,
+  (Region, Int32),
+  RegionMsg,
+  RegionEmit,
+  NoEnv,
+] = {
+  ..UiEmitComp::make(
     "ReactiveDyn",
-    init=fn(ctx) { ctx.set(0) },
+    init=fn(ctx) {
+      ctx.set(
+        (
+          { render: ctx.props().render, node: None, owner: None, tick: None, },
+          0,
+        ),
+      )
+    },
     update=fn(ctx, msg) {
       match msg {
-        Tick => ctx.set(ctx.model() + 1)
-        Emit(m) => ctx.emit(m)
+        Tick => {
+          let (region, n) = ctx.model()
+          ctx.set((region, n + 1))
+        }
+        Emit(e) => ctx.emit(e)
       }
     },
-    subscriptions=fn(_, _) {
+    subscriptions=fn(model, _) {
+      let region = model.0
       [
-        SubItem::make_sync("rx-" + key, fn(emit) {
-          let first : Ref[Bool] = { val: true, }
-          let owner = @Reactive.create_effect(fn() {
-            latest.val = Some(render())
-            if first.val {
-              first.val = false
-            } else {
-              @Reactive.Graph::default_graph().unowned(fn() {
-                emit(ReactiveSlotMsg::Tick)
-              })
-            }
-          })
+        SubItem::make_sync("region", fn(emit) {
+          region.tick = Some(fn() { emit(Tick) })
+          region.run()
           fn() {
-            owner.dispose()
-            match view_owner.val {
-              Some(vo) => {
-                vo.dispose()
-                view_owner.val = None
-              }
-              None => ()
-            }
-            latest.val = None
+            region.tick = None
+            region.stop()
           }
         }),
       ]
     },
-    view=fn(_, _) {
-      let node = match latest.val {
-        Some(n) => n
-        None => {
-          match view_owner.val {
-            Some(vo) => {
-              vo.dispose()
-              view_owner.val = None
-            }
-            None => ()
-          }
-          let (vo, n) = @Reactive.Graph::default_graph().root(fn() {
-            @Reactive.Graph::default_graph().untrack(render)
-          })
-          view_owner.val = Some(vo)
-          latest.val = Some(n)
-          n
-        }
+    view=fn(ctx, model) {
+      let region = model.0
+      let render = ctx.props().render
+      if !physical_equal(render, region.render) {
+        region.render = render
+        region.run()
+      } else if region.node is None {
+        region.run()
       }
-      node.map(fn(m) { ReactiveSlotMsg::Emit(m) })
+      match region.node {
+        Some(n) => n.map(fn(e) { Emit(e) })
+        None => ViewNode::empty()
+      }
     },
+  ),
+  accepts: Some(fn(p) { p.fresh }),
+}
+
+///|
+/// Re-render a `ViewNode[Msg, R]` subtree whenever any `@Reactive.Signal`
+/// read by `render()` changes. When the component or region around it changes, it
+/// goes on with the new `render`; the nodes and the state of components in it
+/// stay.
+///
+/// Signals made in a render around it are made anew with each of its renders:
+/// keep state in the model, or in `reactive_scoped`.
+pub fn[Msg, R] reactive_dyn(
+  render : () -> ViewNode[Msg, R],
+  key~ : String = "dyn",
+) -> ViewNode[Msg, R] {
+  let out : Ref[Msg?] = Ref(None)
+  let props : RegionProps = {
+    render: fn() {
+      let node = render().map(fn(m) { { send: fn() { out.val = Some(m) }, } })
+      ViewNode::from_vnode(node.to_vnode())
+    },
+    fresh: fresh_render.val,
+  }
+  ViewCtx::make(())
+  .child_on(
+    region_comp,
+    props,
+    on_emit=fn(e) {
+      (e.send)()
+      let m = out.val
+      out.val = None
+      m
+    },
+    key~,
   )
-  ViewCtx::make(()).child_on(comp, (), on_emit=fn(m) { Some(m) }, key~)
+  .relax()
 }
 
 ///|

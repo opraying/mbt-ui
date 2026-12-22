@@ -696,6 +696,8 @@ pub struct UiEmitComp[Props, Model, Msg, Ev, R] {
   priv layers : Array[(LayerEntry, Bool)]
   priv props_slot : SlotKey[Props]
   priv ev_slot : SlotKey[Ev]
+  /// Props that do not pass leave a mounted instance as it is.
+  priv accepts : ((Props) -> Bool)?
   priv remount_on_props_mismatch : Bool
   priv phantom : R?
 }
@@ -773,6 +775,7 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::make(
     layers: [],
     props_slot: SlotKey::new(),
     ev_slot: SlotKey::new(),
+    accepts: None,
     remount_on_props_mismatch,
     phantom: None,
   }
@@ -882,6 +885,7 @@ pub fn[Props, Model, Msg, Ev, R] UiEmitComp::provide(
     layers: merged,
     props_slot: self.props_slot,
     ev_slot: self.ev_slot,
+    accepts: self.accepts,
     remount_on_props_mismatch: self.remount_on_props_mismatch,
     phantom: None,
   }
@@ -2766,6 +2770,13 @@ fn effective_child_key(
 }
 
 ///|
+/// Whether the component rendering now does so because it changed: its model,
+/// its props, what it shares or queries. The whole tree is rendered on any
+/// change, and most components only take part. `reactive_dyn` takes over a new
+/// closure from the first kind alone.
+let fresh_render : Ref[Bool] = Ref(true)
+
+///|
 /// What probe-first reconciliation may do with an existing child instance
 /// when a new spec for the same identity arrives (shared by the Child path
 /// in `render_vnode_with_children` and the bound-child path in
@@ -3575,12 +3586,14 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     }
   }
   let child_disposed : Ref[Bool] = { val: false, }
+  let fresh : Ref[Bool] = Ref(true)
   let synced_after_props : Ref[Bool] = Ref(false)
   let synced_shared_rev : Ref[Int32] = Ref(-1)
   let synced_query_rev : Ref[Int32] = Ref(-1)
   dispatch_ref.val = make_queued_dispatcher(child_disposed, fn(msg) {
     rt.record(path, "msg", comp.name)
     dirty.val = true
+    fresh.val = true
     synced_after_props.val = false
     eval_comp_queries(
       rt,
@@ -3652,6 +3665,9 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
           props_ref.val = p
           if !unchanged {
             dirty.val = true
+            if fresh_render.val {
+              fresh.val = true
+            }
             for upd in provider_updaters {
               upd(p, model_sig.peek())
             }
@@ -3680,6 +3696,11 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
           last_query_rev.val == my_cache.rev => return cached
         _ => ()
       }
+      let outer_fresh = fresh_render.val
+      fresh_render.val = fresh.val ||
+        last_shared_rev.val != rt.shared_rev ||
+        last_query_rev.val != my_cache.rev
+      fresh.val = false
       let t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
       if synced_after_props.val &&
         synced_shared_rev.val == rt.shared_rev &&
@@ -3723,6 +3744,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       last_shared_rev.val = rt.shared_rev
       last_query_rev.val = my_cache.rev
       cached_render.val = Some(rendered)
+      fresh_render.val = outer_fresh
       rt.report_phase(path, "render", t0)
       rendered
     },
@@ -3801,6 +3823,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
                 sf(m)
               }
               dirty.val = true
+              fresh.val = true
             }
             None => ()
           }
@@ -3990,12 +4013,14 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     }
   }
   let child_disposed : Ref[Bool] = { val: false, }
+  let fresh : Ref[Bool] = Ref(true)
   let synced_after_props : Ref[Bool] = Ref(false)
   let synced_shared_rev : Ref[Int32] = Ref(-1)
   let synced_query_rev : Ref[Int32] = Ref(-1)
   dispatch_ref.val = make_queued_dispatcher(child_disposed, fn(msg) {
     rt.record(path, "msg", comp.name)
     dirty.val = true
+    fresh.val = true
     synced_after_props.val = false
     eval_comp_queries(
       rt,
@@ -4064,7 +4089,11 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     remount_on_props_mismatch: comp.remount_on_props_mismatch,
     accepts_props: fn(next_p_dyn) {
       match comp.props_slot.unpack(next_p_dyn) {
-        Some(_) => true
+        Some(p) =>
+          match comp.accepts {
+            Some(ok) => ok(p)
+            None => true
+          }
         None => false
       }
     },
@@ -4079,6 +4108,9 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
           props_ref.val = p
           if !unchanged {
             dirty.val = true
+            if fresh_render.val {
+              fresh.val = true
+            }
             sync_bound()
             sync_self_queries()
             sync_subs()
@@ -4104,6 +4136,11 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
           last_query_rev.val == my_cache.rev => return cached
         _ => ()
       }
+      let outer_fresh = fresh_render.val
+      fresh_render.val = fresh.val ||
+        last_shared_rev.val != rt.shared_rev ||
+        last_query_rev.val != my_cache.rev
+      fresh.val = false
       let t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
       if synced_after_props.val &&
         synced_shared_rev.val == rt.shared_rev &&
@@ -4148,6 +4185,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       last_shared_rev.val = rt.shared_rev
       last_query_rev.val = my_cache.rev
       cached_render.val = Some(rendered)
+      fresh_render.val = outer_fresh
       rt.report_phase(path, "render", t0)
       rendered
     },
@@ -4217,6 +4255,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
                 sf(m)
               }
               dirty.val = true
+              fresh.val = true
             }
             None => ()
           }
@@ -4421,6 +4460,9 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     }
   }
   let root_disposed : Ref[Bool] = { val: false, }
+  let fresh : Ref[Bool] = Ref(true)
+  let seen_shared_rev : Ref[Int32] = Ref(-1)
+  let seen_query_rev : Ref[Int32] = Ref(-1)
   dispatch_ref.val = make_queued_dispatcher(root_disposed, fn(msg) {
     let upd_t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
     eval_comp_queries(
@@ -4441,6 +4483,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       queries_map,
     )
     ignore(model_sig.set(next_model))
+    fresh.val = true
     for upd in provider_updaters {
       upd(props_ref.val, next_model)
     }
@@ -4477,6 +4520,11 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   )
   let render_fn = () => {
     let ren_t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
+    let outer_fresh = fresh_render.val
+    fresh_render.val = fresh.val ||
+      seen_shared_rev.val != rt.shared_rev ||
+      seen_query_rev.val != my_cache.rev
+    fresh.val = false
     sync_bound()
     sync_self_queries()
     let vn = comp.run_view_internal(
@@ -4508,6 +4556,9 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     if !bound_map.is_empty() {
       finalize_bound_placements(bound_map)
     }
+    seen_shared_rev.val = rt.shared_rev
+    seen_query_rev.val = my_cache.rev
+    fresh_render.val = outer_fresh
     rt.report_phase(root_path, "render", ren_t0)
     rendered
   }
@@ -4524,6 +4575,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
           }
           props_ref.val = next_p
           if !unchanged {
+            fresh.val = true
             for upd in provider_updaters {
               upd(next_p, model_sig.peek())
             }
@@ -4622,6 +4674,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
                         sf(m)
                       }
                       restored = true
+                      fresh.val = true
                     }
                     None => ()
                   }
