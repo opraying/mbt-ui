@@ -55,6 +55,7 @@ pub struct DomEventPayload {
   priv client_x_val : Double
   priv client_y_val : Double
   priv button_val : Int32
+  priv delta_x_val : Double
   priv delta_y_val : Double
   priv ctrl_key_flag : Bool
   priv meta_key_flag : Bool
@@ -77,6 +78,7 @@ pub fn DomEventPayload::make(
   client_x~ : Double = 0.0,
   client_y~ : Double = 0.0,
   button~ : Int32 = 0,
+  delta_x~ : Double = 0.0,
   delta_y~ : Double = 0.0,
   ctrl_key~ : Bool = false,
   meta_key~ : Bool = false,
@@ -96,6 +98,7 @@ pub fn DomEventPayload::make(
     client_x_val: client_x,
     client_y_val: client_y,
     button_val: button,
+    delta_x_val: delta_x,
     delta_y_val: delta_y,
     ctrl_key_flag: ctrl_key,
     meta_key_flag: meta_key,
@@ -156,6 +159,12 @@ pub fn DomEventPayload::client_y(self : DomEventPayload) -> Double {
 /// Read pointer/mouse button index.
 pub fn DomEventPayload::button(self : DomEventPayload) -> Int32 {
   self.button_val
+}
+
+///|
+/// Read wheel horizontal delta (`deltaX`), positive towards the right end.
+pub fn DomEventPayload::delta_x(self : DomEventPayload) -> Double {
+  self.delta_x_val
 }
 
 ///|

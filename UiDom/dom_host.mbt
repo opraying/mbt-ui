@@ -489,6 +489,7 @@ fn extract_event_payload_from_target(
   let client_x = read_js_double(ev_any, "clientX")
   let client_y = read_js_double(ev_any, "clientY")
   let button = read_js_int32(ev_any, "button")
+  let delta_x = read_js_double(ev_any, "deltaX")
   let delta_y = read_js_double(ev_any, "deltaY")
   let ctrl_key = read_js_bool(ev_any, "ctrlKey")
   let meta_key = read_js_bool(ev_any, "metaKey")
@@ -537,6 +538,7 @@ fn extract_event_payload_from_target(
     client_x~,
     client_y~,
     button~,
+    delta_x~,
     delta_y~,
     ctrl_key~,
     meta_key~,

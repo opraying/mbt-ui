@@ -308,13 +308,14 @@ pub fn DomEventPayload::client_x(Self) -> Double
 pub fn DomEventPayload::client_y(Self) -> Double
 pub fn DomEventPayload::clipboard_text(Self) -> String
 pub fn DomEventPayload::ctrl_key(Self) -> Bool
+pub fn DomEventPayload::delta_x(Self) -> Double
 pub fn DomEventPayload::delta_y(Self) -> Double
 pub fn DomEventPayload::detail_json(Self) -> @json.Json?
 pub fn DomEventPayload::is_composing(Self) -> Bool
 pub fn DomEventPayload::is_default_prevented(Self) -> Bool
 pub fn DomEventPayload::is_propagation_stopped(Self) -> Bool
 pub fn DomEventPayload::key(Self) -> String
-pub fn DomEventPayload::make(value? : String, checked? : Bool, key? : String, client_x? : Double, client_y? : Double, button? : Int32, delta_y? : Double, ctrl_key? : Bool, meta_key? : Bool, shift_key? : Bool, alt_key? : Bool, is_composing? : Bool, selection_start? : Int32, selection_end? : Int32, clipboard_text? : String, detail_json? : @json.Json) -> Self
+pub fn DomEventPayload::make(value? : String, checked? : Bool, key? : String, client_x? : Double, client_y? : Double, button? : Int32, delta_x? : Double, delta_y? : Double, ctrl_key? : Bool, meta_key? : Bool, shift_key? : Bool, alt_key? : Bool, is_composing? : Bool, selection_start? : Int32, selection_end? : Int32, clipboard_text? : String, detail_json? : @json.Json) -> Self
 pub fn DomEventPayload::mark_default_prevented(Self) -> Unit
 pub fn DomEventPayload::meta_key(Self) -> Bool
 pub fn DomEventPayload::selection_end(Self) -> Int32?
