@@ -72,6 +72,7 @@ pub fn[Props, Model, Msg, R] Feature::to_layer(
       None,
       rt,
       path,
+      parent_path~,
     )
     {
       // Propagate the inner instance's opt-in: reconciliation remounts
@@ -142,6 +143,7 @@ pub fn[Props, Model, Msg, Ev, R] Feature::to_emit_layer(
       bridged_emit,
       rt,
       path,
+      parent_path~,
     )
     {
       // Propagate the inner instance's opt-in: reconciliation remounts

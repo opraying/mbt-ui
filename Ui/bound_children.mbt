@@ -158,7 +158,14 @@ pub fn[CProps, CModel, CMsg, R, PProps, PModel, PMsg] UiComp::bind_child(
     parent_path : String,
     segment : String,
   ) -> ChildInstance {
-    mount_comp_instance(comp, p_dyn, None, rt, parent_path + "/" + segment)
+    mount_comp_instance(
+      comp,
+      p_dyn,
+      None,
+      rt,
+      parent_path + "/" + segment,
+      parent_path~,
+    )
   }
   {
     entry: {
@@ -206,7 +213,14 @@ pub fn[CProps, CModel, CMsg, R, PProps, PModel, PMsg] UiComp::bind_child_opt(
     parent_path : String,
     segment : String,
   ) -> ChildInstance {
-    mount_comp_instance(comp, p_dyn, None, rt, parent_path + "/" + segment)
+    mount_comp_instance(
+      comp,
+      p_dyn,
+      None,
+      rt,
+      parent_path + "/" + segment,
+      parent_path~,
+    )
   }
   {
     entry: {
@@ -258,7 +272,14 @@ pub fn[CProps, CModel, CMsg, R, PProps, PModel, PMsg] UiComp::bind_child_many(
     parent_path : String,
     segment : String,
   ) -> ChildInstance {
-    mount_comp_instance(comp, p_dyn, None, rt, parent_path + "/" + segment)
+    mount_comp_instance(
+      comp,
+      p_dyn,
+      None,
+      rt,
+      parent_path + "/" + segment,
+      parent_path~,
+    )
   }
   {
     entry: {
@@ -307,7 +328,14 @@ pub fn[CProps, CModel, CMsg, Ev, R, PProps, PModel, PMsg] UiEmitComp::bind_child
     parent_path : String,
     segment : String,
   ) -> ChildInstance {
-    mount_emit_instance(comp, p_dyn, emit_up, rt, parent_path + "/" + segment)
+    mount_emit_instance(
+      comp,
+      p_dyn,
+      emit_up,
+      rt,
+      parent_path + "/" + segment,
+      parent_path~,
+    )
   }
   let map_emit = fn(d : Dyn) -> PMsg? {
     match ev_slot.unpack(d) {
@@ -363,7 +391,14 @@ pub fn[CProps, CModel, CMsg, Ev, R, PProps, PModel, PMsg] UiEmitComp::bind_child
     parent_path : String,
     segment : String,
   ) -> ChildInstance {
-    mount_emit_instance(comp, p_dyn, emit_up, rt, parent_path + "/" + segment)
+    mount_emit_instance(
+      comp,
+      p_dyn,
+      emit_up,
+      rt,
+      parent_path + "/" + segment,
+      parent_path~,
+    )
   }
   let map_emit = fn(d : Dyn) -> PMsg? {
     match ev_slot.unpack(d) {
@@ -423,7 +458,14 @@ pub fn[CProps, CModel, CMsg, Ev, R, PProps, PModel, PMsg] UiEmitComp::bind_child
     parent_path : String,
     segment : String,
   ) -> ChildInstance {
-    mount_emit_instance(comp, p_dyn, emit_up, rt, parent_path + "/" + segment)
+    mount_emit_instance(
+      comp,
+      p_dyn,
+      emit_up,
+      rt,
+      parent_path + "/" + segment,
+      parent_path~,
+    )
   }
   {
     entry: {

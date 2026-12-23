@@ -912,6 +912,7 @@ pub fn[Msg, CProps, CModel, CMsg, CR] child(
       None,
       rt,
       parent_path + "/" + comp.name + "[" + effective_key + "]",
+      parent_path~,
     )
   }
   {
@@ -958,6 +959,7 @@ pub fn[Msg, CProps, CModel, CMsg, CEv, CR] child_on(
       emit_up,
       rt,
       parent_path + "/" + comp.name + "[" + effective_key + "]",
+      parent_path~,
     )
   }
   {
@@ -1283,6 +1285,10 @@ pub struct RuntimeContext {
   priv mut current_url : String
   priv mut host_effect_handler : ((String, String, String) -> String)?
   priv mut on_dirty : (() -> Unit)?
+  /// Counts what may have changed any component: a URL, a query, a shared value.
+  priv mut all_rev : Int32
+  /// The mounted instances by path (see `InstanceMark`).
+  priv marks : Map[String, InstanceMark]
   priv mut slow_phase_threshold_ms : Int64
   priv mut on_slow_phase : ((PhaseTiming) -> Unit)?
   priv log : Array[MessageLogEntry]
@@ -1387,6 +1393,8 @@ pub fn RuntimeContext::new(
     current_url: initial_url,
     host_effect_handler: None,
     on_dirty: None,
+    all_rev: 0,
+    marks: Map([]),
     slow_phase_threshold_ms: 16L,
     on_slow_phase: None,
     log: [],
@@ -1795,7 +1803,68 @@ pub fn RuntimeContext::graph(self : RuntimeContext) -> Graph {
 }
 
 ///|
+/// Where a mounted instance is among the others, and whether one inside it has
+/// something new to render.
+priv struct InstanceMark {
+  parent : InstanceMark?
+  is_root : Bool
+  mut below : Bool
+}
+
+///|
+/// Enter the instance at `path`. Without a known parent its changes render
+/// every component (see `mark_instance`).
+fn RuntimeContext::enter_instance(
+  self : RuntimeContext,
+  path : String,
+  parent_path? : String,
+  is_root~ : Bool = false,
+) -> InstanceMark {
+  let parent = match parent_path {
+    Some(p) => self.marks.get(p)
+    None => None
+  }
+  let mark : InstanceMark = { parent, is_root, below: false, }
+  self.marks[path] = mark
+  mark
+}
+
+///|
+fn RuntimeContext::leave_instance(
+  self : RuntimeContext,
+  path : String,
+  mark : InstanceMark,
+) -> Unit {
+  if self.marks.get(path) is Some(now) && physical_equal(now, mark) {
+    self.marks.remove(path)
+  }
+}
+
+///|
+/// The instance changed: the ones around it only pass the render on to it.
+fn RuntimeContext::mark_instance(
+  self : RuntimeContext,
+  mark : InstanceMark,
+) -> Unit {
+  let mut at = mark
+  while at.parent is Some(up) {
+    up.below = true
+    at = up
+  }
+  if !at.is_root {
+    self.all_rev += 1
+  }
+}
+
+///|
+/// Something any component may read changed.
 fn RuntimeContext::mark_dirty(self : RuntimeContext) -> Unit {
+  self.all_rev += 1
+  self.notify_dirty()
+}
+
+///|
+fn RuntimeContext::notify_dirty(self : RuntimeContext) -> Unit {
   match self.on_dirty {
     Some(cb) => cb()
     None => ()
@@ -2773,8 +2842,8 @@ fn effective_child_key(
 
 ///|
 /// Whether the component rendering now does so because it changed: its model,
-/// its props, what it shares or queries. The whole tree is rendered on any
-/// change, and most components only take part. `reactive_dyn` takes over a new
+/// its props, what it shares or queries. Some changes render the whole tree,
+/// and most components only take part. `reactive_dyn` takes over a new
 /// closure from the first kind alone.
 let fresh_render : Ref[Bool] = Ref(true)
 
@@ -3052,6 +3121,8 @@ fn[Msg] render_vnode_with_children(
   shared_env : Map[Int32, SharedProviderEntry],
   cache : QueryCacheState,
   services : ServiceScope,
+  // What each `WithShared` built, in order; `refresh_vnode` reads it.
+  built : Array[VNode[Msg]],
 ) -> RenderedNode {
   match node {
     Empty => REmpty
@@ -3066,7 +3137,7 @@ fn[Msg] render_vnode_with_children(
         out.push(
           render_vnode_with_children(
             rt, parent_path, item, dispatch, children_map, bound_map, seen_keys,
-            key_scope, shared_env, cache, services,
+            key_scope, shared_env, cache, services, built,
           ),
         )
       }
@@ -3128,7 +3199,7 @@ fn[Msg] render_vnode_with_children(
           arr.push(
             render_vnode_with_children(
               rt, parent_path, c, dispatch, children_map, bound_map, seen_keys, key_scope,
-              shared_env, cache, services,
+              shared_env, cache, services, built,
             ),
           )
         }
@@ -3247,7 +3318,7 @@ fn[Msg] render_vnode_with_children(
             Some(fb) =>
               render_vnode_with_children(
                 rt, parent_path, fb, dispatch, children_map, bound_map, seen_keys,
-                key_scope, shared_env, cache, services,
+                key_scope, shared_env, cache, services, built,
               )
             None => REmpty
           }
@@ -3262,7 +3333,7 @@ fn[Msg] render_vnode_with_children(
         rt.record_deferred_path(dpath)
         let fb_rendered = render_vnode_with_children(
           rt, parent_path, fallback, dispatch, children_map, bound_map, seen_keys,
-          key_scope, shared_env, cache, services,
+          key_scope, shared_env, cache, services, built,
         )
         RFragment([
           make_comment_marker_node("$d:" + dpath),
@@ -3272,7 +3343,7 @@ fn[Msg] render_vnode_with_children(
       } else {
         let child_rendered = render_vnode_with_children(
           rt, parent_path, child, dispatch, children_map, bound_map, seen_keys, key_scope,
-          shared_env, cache, services,
+          shared_env, cache, services, built,
         )
         if rt.hydrated_deferred.contains(dpath) {
           rt.hydrated_deferred.remove(dpath)
@@ -3286,20 +3357,156 @@ fn[Msg] render_vnode_with_children(
         }
       }
     }
-    WithShared(build) =>
+    WithShared(build) => {
+      let node = build({ env: shared_env, })
+      built.push(node)
       render_vnode_with_children(
-        rt,
-        parent_path,
-        build({ env: shared_env, }),
-        dispatch,
-        children_map,
-        bound_map,
-        seen_keys,
-        key_scope,
-        shared_env,
-        cache,
-        services,
+        rt, parent_path, node, dispatch, children_map, bound_map, seen_keys, key_scope,
+        shared_env, cache, services, built,
       )
+    }
+  }
+}
+
+///|
+/// Render again a view that is still right, for the components in it that have
+/// something new. What has nothing new stays the very same `RenderedNode`, so
+/// that hosts pass over it. `None` where `prev` does not fit `node`.
+fn[Msg] refresh_vnode(
+  rt : RuntimeContext,
+  node : VNode[Msg],
+  prev : RenderedNode,
+  children_map : Map[String, ChildInstance],
+  bound_map : Map[String, BoundLiveEntry],
+  seen_keys : Ref[Map[String, Bool]?],
+  key_scope : String,
+  shared_env : Map[Int32, SharedProviderEntry],
+  cache : QueryCacheState,
+  services : ServiceScope,
+  built : Array[VNode[Msg]],
+  // How many of `built` are behind.
+  built_at : Ref[Int32],
+) -> RenderedNode? {
+  // The same array when nothing in it changed.
+  let refresh_all = fn(
+    items : Array[VNode[Msg]],
+    before : Array[RenderedNode],
+    key_scope : String,
+  ) -> Array[RenderedNode]? {
+    guard items.length() == before.length() else { return None }
+    let mut out = before
+    for i, item in items {
+      guard refresh_vnode(
+          rt,
+          item,
+          before[i],
+          children_map,
+          bound_map,
+          seen_keys,
+          key_scope,
+          shared_env,
+          cache,
+          services,
+          built,
+          built_at,
+        )
+        is Some(next) else {
+        return None
+      }
+      if !physical_equal(next, before[i]) {
+        if physical_equal(out, before) {
+          out = before.copy()
+        }
+        out[i] = next
+      }
+    }
+    Some(out)
+  }
+  let render = fn(inst : ChildInstance) {
+    let prev_shared = rt.current_shared
+    let prev_cache = rt.current_cache
+    let prev_services = rt.current_services
+    rt.current_shared = shared_env
+    rt.current_cache = cache
+    rt.current_services = services
+    let out = (inst.render_fn)()
+    rt.current_shared = prev_shared
+    rt.current_cache = prev_cache
+    rt.current_services = prev_services
+    Some(out)
+  }
+  match (node, prev) {
+    (Empty | Text(_) | DynText(_), _) => Some(prev)
+    (Fragment(items), RFragment(before)) => {
+      guard refresh_all(items, before, key_scope) is Some(out) else {
+        return None
+      }
+      Some(if physical_equal(out, before) { prev } else { RFragment(out) })
+    }
+    (
+      Element(key=k, children~, ..),
+      RElement(
+        tag~,
+        key~,
+        ref_name~,
+        attrs~,
+        dyn_attrs~,
+        props~,
+        events~,
+        children=before,
+      ),
+    ) => {
+      if children.is_empty() {
+        return Some(prev)
+      }
+      let key_scope = match k {
+        Some(k) => key_scope + k + ":"
+        None => key_scope
+      }
+      guard refresh_all(children, before, key_scope) is Some(out) else {
+        return None
+      }
+      if physical_equal(out, before) {
+        return Some(prev)
+      }
+      Some(
+        RElement(
+          tag~,
+          key~,
+          ref_name~,
+          attrs~,
+          dyn_attrs~,
+          props~,
+          events~,
+          children=out,
+        ),
+      )
+    }
+    (Child(cm), _) => {
+      let sk = ensure_seen_keys(seen_keys)
+      let (_, ckey) = effective_child_key(cm.comp_name, key_scope + cm.key, sk)
+      sk[ckey] = true
+      children_map.get(ckey).bind(render)
+    }
+    (BoundPlace(slot_name~, item_key~, fallback~), _) =>
+      match (bound_map.get(bound_lookup_key(slot_name, item_key)), fallback) {
+        (Some(entry), _) => render(entry.inst)
+        (None, Some(fallback)) =>
+          refresh_vnode(
+            rt, fallback, prev, children_map, bound_map, seen_keys, key_scope, shared_env,
+            cache, services, built, built_at,
+          )
+        (None, None) => Some(prev)
+      }
+    (WithShared(_), _) => {
+      guard built.get(built_at.val) is Some(node) else { return None }
+      built_at.val += 1
+      refresh_vnode(
+        rt, node, prev, children_map, bound_map, seen_keys, key_scope, shared_env,
+        cache, services, built, built_at,
+      )
+    }
+    _ => None
   }
 }
 
@@ -3412,8 +3619,16 @@ fn[Props, Model, Msg, R] mount_comp_instance(
   emit_up : ((Dyn) -> Unit)?,
   rt : RuntimeContext,
   path : String,
+  parent_path~ : String,
 ) -> ChildInstance {
-  mount_comp_instance_with_shared(comp, props_dyn, emit_up, rt, path).0
+  mount_comp_instance_with_shared(
+    comp,
+    props_dyn,
+    emit_up,
+    rt,
+    path,
+    parent_path~,
+  ).0
 }
 
 ///|
@@ -3456,6 +3671,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
   _emit_up : ((Dyn) -> Unit)?,
   rt : RuntimeContext,
   path : String,
+  parent_path? : String,
 ) -> (ChildInstance, Map[Int32, SharedProviderEntry]) {
   let (my_services, owns_cache) = rt.scope_layers(comp.layers)
   let my_cache = if owns_cache {
@@ -3477,6 +3693,9 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
   let last_shared_rev : Ref[Int32] = Ref(-1)
   let last_query_rev : Ref[Int32] = Ref(-1)
   let cached_render : Ref[RenderedNode?] = Ref(None)
+  let cached_view : Ref[(VNode[Msg], Array[VNode[Msg]])?] = Ref(None)
+  let last_all_rev : Ref[Int32] = Ref(-1)
+  let mark = rt.enter_instance(path, parent_path?)
   let hydrated_m : Model? = match
     (rt.hydrated_models.get(path), comp.model_codec) {
     (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
@@ -3609,6 +3828,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     rt.record(path, "msg", comp.name)
     dirty.val = true
     fresh.val = true
+    rt.mark_instance(mark)
     synced_after_props.val = false
     eval_comp_queries(
       rt,
@@ -3637,7 +3857,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     sync_bound()
     sync_queries()
     sync_subs()
-    rt.mark_dirty()
+    rt.notify_dirty()
     run_issued_cmds(
       rt,
       my_services,
@@ -3705,12 +3925,41 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       }
     },
     render_fn: () => {
-      match (comp.props_eq, cached_render.val) {
-        (Some(_), Some(cached)) if !dirty.val &&
-          last_shared_rev.val == rt.shared_rev &&
-          last_query_rev.val == my_cache.rev => return cached
-        _ => ()
+      if !dirty.val &&
+        last_shared_rev.val == rt.shared_rev &&
+        last_query_rev.val == my_cache.rev &&
+        (comp.props_eq is Some(_) || last_all_rev.val == rt.all_rev) &&
+        cached_render.val is Some(cached) {
+        if !mark.below {
+          return cached
+        }
+        mark.below = false
+        if cached_view.val is Some((view, built)) &&
+          refresh_vnode(
+            rt,
+            view,
+            cached,
+            children_map,
+            bound_map,
+            { val: None, },
+            "",
+            my_shared,
+            my_cache,
+            my_services,
+            built,
+            { val: 0, },
+          )
+          is Some(rendered) {
+          cached_render.val = Some(rendered)
+          return rendered
+        }
       }
+      // What changes from here on is for the next render.
+      mark.below = false
+      dirty.val = false
+      let shared_rev = rt.shared_rev
+      let query_rev = my_cache.rev
+      last_all_rev.val = rt.all_rev
       let outer_fresh = fresh_render.val
       fresh_render.val = fresh.val ||
         last_shared_rev.val != rt.shared_rev ||
@@ -3737,6 +3986,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
         reset_bound_placements(bound_map)
       }
       let seen : Ref[Map[String, Bool]?] = { val: None, }
+      let built : Array[VNode[Msg]] = []
       let rendered = render_vnode_with_children(
         rt,
         path,
@@ -3749,6 +3999,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
         my_shared,
         my_cache,
         my_services,
+        built,
       )
       if !children_map.is_empty() {
         prune_unseen_children(children_map, seen)
@@ -3756,10 +4007,10 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
       if !bound_map.is_empty() {
         finalize_bound_placements(bound_map)
       }
-      dirty.val = false
-      last_shared_rev.val = rt.shared_rev
-      last_query_rev.val = my_cache.rev
+      last_shared_rev.val = shared_rev
+      last_query_rev.val = query_rev
       cached_render.val = Some(rendered)
+      cached_view.val = Some((vn.raw, built))
       fresh_render.val = outer_fresh
       rt.report_phase(path, "render", t0)
       rendered
@@ -3788,6 +4039,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
     },
     dispose_fn: () => {
       child_disposed.val = true
+      rt.leave_instance(path, mark)
       for _, stop in active_subs {
         stop()
       }
@@ -3840,6 +4092,7 @@ fn[Props, Model, Msg, R] mount_comp_instance_with_shared(
               }
               dirty.val = true
               fresh.val = true
+              rt.mark_instance(mark)
             }
             None => ()
           }
@@ -3896,6 +4149,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   emit_up : (Dyn) -> Unit,
   rt : RuntimeContext,
   path : String,
+  parent_path~ : String,
 ) -> ChildInstance {
   let (my_services, owns_cache) = rt.scope_layers(comp.layers)
   let my_cache = if owns_cache {
@@ -3921,6 +4175,9 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
   let last_shared_rev : Ref[Int32] = Ref(-1)
   let last_query_rev : Ref[Int32] = Ref(-1)
   let cached_render : Ref[RenderedNode?] = Ref(None)
+  let cached_view : Ref[(VNode[Msg], Array[VNode[Msg]])?] = Ref(None)
+  let last_all_rev : Ref[Int32] = Ref(-1)
+  let mark = rt.enter_instance(path, parent_path~)
   let hydrated_m : Model? = match
     (rt.hydrated_models.get(path), comp.model_codec) {
     (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
@@ -4037,6 +4294,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     rt.record(path, "msg", comp.name)
     dirty.val = true
     fresh.val = true
+    rt.mark_instance(mark)
     synced_after_props.val = false
     eval_comp_queries(
       rt,
@@ -4075,7 +4333,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     for ev in step.events {
       (emit_ref.val)(comp.ev_slot.pack(ev))
     }
-    rt.mark_dirty()
+    rt.notify_dirty()
     run_issued_cmds(
       rt,
       my_services,
@@ -4146,12 +4404,41 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       }
     },
     render_fn: () => {
-      match (comp.props_eq, cached_render.val) {
-        (Some(_), Some(cached)) if !dirty.val &&
-          last_shared_rev.val == rt.shared_rev &&
-          last_query_rev.val == my_cache.rev => return cached
-        _ => ()
+      if !dirty.val &&
+        last_shared_rev.val == rt.shared_rev &&
+        last_query_rev.val == my_cache.rev &&
+        (comp.props_eq is Some(_) || last_all_rev.val == rt.all_rev) &&
+        cached_render.val is Some(cached) {
+        if !mark.below {
+          return cached
+        }
+        mark.below = false
+        if cached_view.val is Some((view, built)) &&
+          refresh_vnode(
+            rt,
+            view,
+            cached,
+            children_map,
+            bound_map,
+            { val: None, },
+            "",
+            my_shared,
+            my_cache,
+            my_services,
+            built,
+            { val: 0, },
+          )
+          is Some(rendered) {
+          cached_render.val = Some(rendered)
+          return rendered
+        }
       }
+      // What changes from here on is for the next render.
+      mark.below = false
+      dirty.val = false
+      let shared_rev = rt.shared_rev
+      let query_rev = my_cache.rev
+      last_all_rev.val = rt.all_rev
       let outer_fresh = fresh_render.val
       fresh_render.val = fresh.val ||
         last_shared_rev.val != rt.shared_rev ||
@@ -4179,6 +4466,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         reset_bound_placements(bound_map)
       }
       let seen : Ref[Map[String, Bool]?] = { val: None, }
+      let built : Array[VNode[Msg]] = []
       let rendered = render_vnode_with_children(
         rt,
         path,
@@ -4191,6 +4479,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
         my_shared,
         my_cache,
         my_services,
+        built,
       )
       if !children_map.is_empty() {
         prune_unseen_children(children_map, seen)
@@ -4198,10 +4487,10 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
       if !bound_map.is_empty() {
         finalize_bound_placements(bound_map)
       }
-      dirty.val = false
-      last_shared_rev.val = rt.shared_rev
-      last_query_rev.val = my_cache.rev
+      last_shared_rev.val = shared_rev
+      last_query_rev.val = query_rev
       cached_render.val = Some(rendered)
+      cached_view.val = Some((vn.raw, built))
       fresh_render.val = outer_fresh
       rt.report_phase(path, "render", t0)
       rendered
@@ -4230,6 +4519,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
     },
     dispose_fn: () => {
       child_disposed.val = true
+      rt.leave_instance(path, mark)
       for _, stop in active_subs {
         stop()
       }
@@ -4273,6 +4563,7 @@ fn[Props, Model, Msg, Ev, R] mount_emit_instance(
               }
               dirty.val = true
               fresh.val = true
+              rt.mark_instance(mark)
             }
             None => ()
           }
@@ -4356,6 +4647,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     (Some(j), Some(codec)) => Some(codec.decode(j)) catch { _ => None }
     _ => None
   }
+  let mark = rt.enter_instance(root_path, is_root=true)
   let init_t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
   let (
     root_owner,
@@ -4478,6 +4770,8 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   }
   let root_disposed : Ref[Bool] = { val: false, }
   let fresh : Ref[Bool] = Ref(true)
+  let last_all_rev : Ref[Int32] = Ref(-1)
+  let cached : Ref[(VNode[Msg], Array[VNode[Msg]], RenderedNode)?] = Ref(None)
   let seen_shared_rev : Ref[Int32] = Ref(-1)
   let seen_query_rev : Ref[Int32] = Ref(-1)
   dispatch_ref.val = make_queued_dispatcher(root_disposed, fn(msg) {
@@ -4512,7 +4806,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     sync_subs()
     rt.report_phase(root_path, "update", upd_t0)
     rt.record(root_path, "msg", comp.name)
-    rt.mark_dirty()
+    rt.notify_dirty()
     run_issued_cmds(
       rt,
       my_services,
@@ -4537,6 +4831,38 @@ pub fn[Props, Model, Msg] MountedTree::mount(
   )
   let render_fn = () => {
     let ren_t0 = if rt.on_slow_phase is Some(_) { @async.now() } else { 0L }
+    // Asked to render when nothing is known to have changed, render it all.
+    if mark.below &&
+      !fresh.val &&
+      seen_shared_rev.val == rt.shared_rev &&
+      seen_query_rev.val == my_cache.rev &&
+      last_all_rev.val == rt.all_rev &&
+      cached.val is Some((view, built, before)) {
+      mark.below = false
+      if refresh_vnode(
+          rt,
+          view,
+          before,
+          children_map,
+          bound_map,
+          { val: None, },
+          "",
+          my_shared,
+          my_cache,
+          my_services,
+          built,
+          { val: 0, },
+        )
+        is Some(rendered) {
+        cached.val = Some((view, built, rendered))
+        rt.report_phase(root_path, "render", ren_t0)
+        return rendered
+      }
+    }
+    mark.below = false
+    let shared_rev = rt.shared_rev
+    let query_rev = my_cache.rev
+    last_all_rev.val = rt.all_rev
     let outer_fresh = fresh_render.val
     fresh_render.val = fresh.val ||
       seen_shared_rev.val != rt.shared_rev ||
@@ -4555,6 +4881,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       reset_bound_placements(bound_map)
     }
     let seen : Ref[Map[String, Bool]?] = { val: None, }
+    let built : Array[VNode[Msg]] = []
     let rendered = render_vnode_with_children(
       rt,
       root_path,
@@ -4567,6 +4894,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
       my_shared,
       my_cache,
       my_services,
+      built,
     )
     if !children_map.is_empty() {
       prune_unseen_children(children_map, seen)
@@ -4574,8 +4902,9 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     if !bound_map.is_empty() {
       finalize_bound_placements(bound_map)
     }
-    seen_shared_rev.val = rt.shared_rev
-    seen_query_rev.val = my_cache.rev
+    seen_shared_rev.val = shared_rev
+    seen_query_rev.val = query_rev
+    cached.val = Some((vn.raw, built, rendered))
     fresh_render.val = outer_fresh
     rt.report_phase(root_path, "render", ren_t0)
     rendered
@@ -4615,6 +4944,7 @@ pub fn[Props, Model, Msg] MountedTree::mount(
     sync_subs_fn: sync_subs,
     dispose_fn: () => {
       root_disposed.val = true
+      rt.leave_instance(root_path, mark)
       for _, stop in active_subs {
         stop()
       }
